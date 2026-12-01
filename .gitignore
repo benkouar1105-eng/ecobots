@@ -59,3 +59,7 @@ ecobots
 tests_simulation
 ecobots.exe
 tests_simulation.exe
+bin/
+obj/
+*.depend
+*.layout

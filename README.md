@@ -20,8 +20,11 @@ Sans `make`, sous Windows (Code::Blocks, CLion ou ligne de commande) :
 gcc -Wall -std=c99 -o ecobots.exe src/main.c src/simulation.c src/affichage.c src/console.c
 ```
 
-Dans un IDE, il suffit d'ajouter les 4 fichiers `.c` et les 3 fichiers `.h`
-de `src/` au projet.
+Avec **Code::Blocks** : ouvrir `EcoBots.cbp` (Fichier > Ouvrir), puis F9
+(compiler et exécuter). Le projet range les fichiers en trois dossiers :
+Headers, Sous-programmes et Main.
+
+Avec **VS Code** : Ctrl+Shift+B compile (tâche définie dans `.vscode/tasks.json`).
 
 ## Commandes
 
