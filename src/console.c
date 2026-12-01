@@ -61,12 +61,12 @@ void attendreMs(int ms)
 
 int toucheAppuyee(void)
 {
-    return kbhit();
+    return _kbhit();
 }
 
 int lireTouche(void)
 {
-    return getch();
+    return _getch();
 }
 
 #else
