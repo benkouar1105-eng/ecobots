@@ -59,3 +59,18 @@ ecobots
 tests_simulation
 ecobots.exe
 tests_simulation.exe
+bin/
+obj/
+*.depend
+*.layout
+raylib/
+ecobots_graphique
+ecobots_graphique.exe
+
+# Fichiers de projet gardes en local (seul le code est sur GitHub)
+EcoBots.cbp
+Makefile
+installer_raylib.bat
+README.md
+.vscode/
+docs/

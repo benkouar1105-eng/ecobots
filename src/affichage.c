@@ -19,6 +19,17 @@ static void afficherCaractere(char car, int couleur)
     putchar(car);
 }
 
+/* Affiche un obstacle selon son aspect. */
+static void afficherObstacle(TypeDecor decor)
+{
+    switch (decor) {
+        case DECOR_EAU:      afficherCaractere('~', COULEUR_BLEU);       break;
+        case DECOR_ROCHER:   afficherCaractere('^', COULEUR_GRIS_CLAIR); break;
+        case DECOR_BARRIERE: afficherCaractere('=', COULEUR_JAUNE_FONCE); break;
+        default:             afficherCaractere('#', COULEUR_VERT_FONCE); break;
+    }
+}
+
 /* Ecran d'accueil : choix du type de carte (la saisie est faite dans main). */
 void afficherMenu(void)
 {
@@ -85,7 +96,7 @@ void afficherReserve(const Simulation *sim)
             } else {
                 switch (sim->grille[l][c]) {
                     case OBSTACLE:
-                        afficherCaractere('#', COULEUR_VERT_FONCE);
+                        afficherObstacle(sim->decor[l][c]);
                         break;
                     case CENTRE:
                         afficherCaractere('C', COULEUR_ROUGE);
@@ -180,7 +191,11 @@ void afficherInfos(const Simulation *sim)
     allerA(y + 18, x);
     afficherCaractere('C', COULEUR_ROUGE);      couleurParDefaut(); printf(" centre ");
     afficherCaractere('S', COULEUR_BLEU_CLAIR); couleurParDefaut(); printf(" station ");
-    afficherCaractere('#', COULEUR_VERT_FONCE); couleurParDefaut(); printf(" obstacle");
+    afficherCaractere('#', COULEUR_VERT_FONCE); couleurParDefaut(); printf(" foret");
+    allerA(y + 19, x);
+    afficherCaractere('~', COULEUR_BLEU);       couleurParDefaut(); printf(" eau    ");
+    afficherCaractere('^', COULEUR_GRIS_CLAIR); couleurParDefaut(); printf(" rochers ");
+    afficherCaractere('=', COULEUR_JAUNE_FONCE); couleurParDefaut(); printf(" barriere");
     fflush(stdout);
 }
 

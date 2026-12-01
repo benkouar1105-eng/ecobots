@@ -8,28 +8,29 @@
 #include "simulation.h"
 
 /* Carte fixe de la simulation de base.
- * '#' = obstacle, 'C' = centre de collecte, 'S' = station de recharge,
- * '.' = case libre. Chaque ligne contient exactement LARGEUR caracteres. */
+ * Obstacles : '#' = foret, '~' = plan d'eau, '^' = rochers, '=' = barriere.
+ * 'C' = centre de collecte, 'S' = station de recharge, '.' = case libre.
+ * Chaque ligne contient exactement LARGEUR caracteres. */
 static const char CARTE_FIXE[HAUTEUR][LARGEUR + 1] = {
     "........................................",
-    "..####.............~~~..........###.....",
-    "..#####...........#####.........####....",
-    "...###............######.........##.....",
-    "...................####.................",
-    "........S...............................",
-    "...............................#####....",
-    "....##.......................#######....",
-    "...####......................######.....",
-    "...####.........C.............###.......",
-    "....##..................................",
+    "..####..............~~~~........^^^.....",
+    ".#####.##.........~~~~~~~.......^^^^....",
+    "..######.........~~~~~~~~~.......^^.....",
+    "...###............~~~~~~~...............",
+    "........S..........~~~~.................",
+    "...............................####.....",
+    "....^^...........=========...#######....",
+    "...^^^^......................######.....",
+    "...^^^..........C.............####......",
+    "....^...................................",
+    "........=.......................~~~.....",
+    "........=.....###...............~~~~S...",
+    "........=...######...............~~.....",
+    "........=...#######.............##......",
+    "..~~~...=....####..............####.....",
+    ".~~~~~..........................#####...",
+    "..~~~...........=========.......###.....",
     "........................................",
-    "..............###.................S.....",
-    "....#.......######......................",
-    "...###.......#####..............##......",
-    "..#####.......##...............####.....",
-    "...###.........................#####....",
-    "..........................#.....###.....",
-    ".........................###............",
     "........................................"
 };
 
@@ -44,10 +45,23 @@ void chargerCarte(Simulation *sim, const char carte[HAUTEUR][LARGEUR + 1])
     for (l = 0; l < HAUTEUR; l++) {
         for (c = 0; c < LARGEUR; c++) {
             sim->connu[l][c] = 0;
+            sim->decor[l][c] = DECOR_AUCUN;
             switch (carte[l][c]) {
                 case '#':
-                case '~':                 /* plan d'eau : infranchissable */
                     sim->grille[l][c] = OBSTACLE;
+                    sim->decor[l][c] = DECOR_FORET;
+                    break;
+                case '~':
+                    sim->grille[l][c] = OBSTACLE;
+                    sim->decor[l][c] = DECOR_EAU;
+                    break;
+                case '^':
+                    sim->grille[l][c] = OBSTACLE;
+                    sim->decor[l][c] = DECOR_ROCHER;
+                    break;
+                case '=':
+                    sim->grille[l][c] = OBSTACLE;
+                    sim->decor[l][c] = DECOR_BARRIERE;
                     break;
                 case 'C':
                     sim->grille[l][c] = CENTRE;
@@ -170,6 +184,7 @@ void genererReserve(Simulation *sim)
             for (c = 0; c < LARGEUR; c++) {
                 sim->grille[l][c] = LIBRE;
                 sim->connu[l][c] = 0;
+                sim->decor[l][c] = DECOR_AUCUN;
             }
 
         /* 2. graines + agrandissement par marche aleatoire */
@@ -177,10 +192,13 @@ void genererReserve(Simulation *sim)
             int pl = rand() % HAUTEUR;
             int pc = rand() % LARGEUR;
             int pas;
+            /* chaque zone a son type : foret, plan d'eau ou rochers */
+            TypeDecor typeZone = (TypeDecor)(DECOR_FORET + rand() % 3);
             for (pas = 0; pas < tailleZone * 2
                           && nbObstacles < nbObstaclesMax; pas++) {
                 if (sim->grille[pl][pc] == LIBRE) {
                     sim->grille[pl][pc] = OBSTACLE;
+                    sim->decor[pl][pc] = typeZone;
                     nbObstacles++;
                 }
                 /* case voisine tiree au hasard, en restant dans la grille */
@@ -191,6 +209,24 @@ void genererReserve(Simulation *sim)
                         pl = nl;
                         pc = nc;
                     }
+                }
+            }
+        }
+
+        /* 3. quelques barrieres (segments droits) */
+        for (g = 0; g < NB_BARRIERES; g++) {
+            int pl = rand() % HAUTEUR;
+            int pc = rand() % LARGEUR;
+            int horizontal = rand() % 2;
+            int longueur = 4 + rand() % 6;
+            int k;
+            for (k = 0; k < longueur; k++) {
+                int bl = horizontal ? pl : pl + k;
+                int bc = horizontal ? pc + k : pc;
+                if (estDansGrille(bl, bc) && sim->grille[bl][bc] == LIBRE) {
+                    sim->grille[bl][bc] = OBSTACLE;
+                    sim->decor[bl][bc] = DECOR_BARRIERE;
+                    nbObstacles++;
                 }
             }
         }
@@ -209,8 +245,10 @@ void genererReserve(Simulation *sim)
         /* les petites enclaves restantes deviennent des obstacles */
         for (l = 0; l < HAUTEUR; l++)
             for (c = 0; c < LARGEUR; c++)
-                if (!atteint[l][c])
+                if (!atteint[l][c] && sim->grille[l][c] != OBSTACLE) {
                     sim->grille[l][c] = OBSTACLE;
+                    sim->decor[l][c] = DECOR_FORET;
+                }
 
         /* stations de recharge (extension 2) */
         for (s = 0; s < NB_STATIONS; s++) {
