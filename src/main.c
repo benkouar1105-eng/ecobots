@@ -33,50 +33,59 @@ static void traiterTouche(Simulation *sim, char touche)
     }
 }
 
-int main(void)
+/* Joue une partie complete. Retourne 1 si le joueur veut rejouer. */
+static int jouerPartie(Simulation *sim)
 {
-    static Simulation sim;     /* static : la structure est assez grosse */
     char touche = 0;
-
-    srand((unsigned int)time(NULL));
-    initialiserConsole();
 
     /* Menu : carte fixe ou aleatoire (extension 1) */
     afficherMenu();
     while (touche != '1' && touche != '2' && touche != 'X')
         touche = (char)toupper(lireTouche());
-    if (touche == 'X') {
-        restaurerConsole();
+    if (touche == 'X')
         return 0;
-    }
-    initialiserSimulation(&sim, touche == '2');
+    initialiserSimulation(sim, touche == '2');
 
     afficherCadre();
-    afficherReserve(&sim);
-    afficherInfos(&sim);
+    afficherReserve(sim);
+    afficherInfos(sim);
 
     /* Boucle de simulation */
-    while (sim.enCours) {
+    while (sim->enCours) {
         /* on traite toutes les touches en attente (lecture non bloquante) */
-        while (toucheAppuyee() && sim.enCours) {
+        while (toucheAppuyee() && sim->enCours) {
             touche = (char)toupper(lireTouche());
-            traiterTouche(&sim, touche);
+            traiterTouche(sim, touche);
         }
 
-        faireApparaitreDechet(&sim);
-        detecterDechets(&sim);
-        rechargerEngins(&sim);          /* extension 2 */
-        gererRetourAuto(&sim);          /* extension 3 */
-        mettreAJourFil(&sim);           /* extension 4 */
-        sim.nbTours++;
-        verifierFin(&sim);
+        faireApparaitreDechet(sim);
+        detecterDechets(sim);
+        rechargerEngins(sim);          /* extension 2 */
+        gererRetourAuto(sim);          /* extension 3 */
+        mettreAJourFil(sim);           /* extension 4 */
+        sim->nbTours++;
+        verifierFin(sim);
 
-        afficherReserve(&sim);
-        afficherInfos(&sim);
+        afficherReserve(sim);
+        afficherInfos(sim);
         attendre(DELAI);
     }
 
-    afficherBilan(&sim);
+    afficherBilan(sim);
+    afficherRejouer();
+    touche = (char)toupper(lireTouche());
+    return touche == 'R';
+}
+
+int main(void)
+{
+    static Simulation sim;     /* static : la structure est assez grosse */
+
+    srand((unsigned int)time(NULL));
+    initialiserConsole();
+    while (jouerPartie(&sim)) {
+        /* on recommence tant que le joueur appuie sur R */
+    }
     restaurerConsole();
     return 0;
 }

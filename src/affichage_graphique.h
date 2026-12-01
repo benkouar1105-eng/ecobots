@@ -9,24 +9,46 @@
 
 #include "simulation.h"
 
-/* Taille de l'ecran "virtuel" sur lequel tout est dessine.
- * Il est ensuite agrandi ou reduit pour remplir la fenetre. */
-#define ECRAN_LARGEUR   1680
-#define ECRAN_HAUTEUR    760
-#define TAILLE_CASE       32   /* taille d'une case en pixels */
+/* Zone de jeu dessinee sur l'ecran "virtuel". L'ecran virtuel s'adapte
+ * aux proportions de la fenetre (plein ecran compris) puis est agrandi
+ * pour remplir toute la fenetre. */
+#define ZONE_LARGEUR   1680
+#define ZONE_HAUTEUR    760
+#define TAILLE_CASE      32   /* taille d'une case en pixels */
 
-/* Ce que l'utilisateur a choisi dans le menu */
-#define MENU_RIEN         0
-#define MENU_CARTE_FIXE   1
-#define MENU_ALEATOIRE    2
-#define MENU_QUITTER      3
+#define NB_SKINS          3   /* apparences au choix pour chaque engin */
 
-void ouvrirFenetre(void);
+/* Reglages choisis dans le menu Options */
+typedef struct {
+    int carteAleatoire;   /* 0 : carte fixe, 1 : carte aleatoire        */
+    int skinDrone;        /* 0 a NB_SKINS - 1                            */
+    int skinRobot;        /* 0 a NB_SKINS - 1                            */
+    int pleinEcran;       /* 1 : plein ecran                             */
+} Reglages;
+
+/* Choix possibles dans les menus */
+#define CHOIX_RIEN        0
+#define CHOIX_JOUER       1
+#define CHOIX_OPTIONS     2
+#define CHOIX_QUITTER     3
+#define CHOIX_REPRENDRE   4
+#define CHOIX_REJOUER     5
+#define CHOIX_MENU        6
+#define CHOIX_RETOUR      7
+
+void ouvrirFenetre(int pleinEcran);
+void changerPleinEcran(int pleinEcran);
 void fermerFenetre(void);
 int  fenetreFermee(void);
+void preparerPartie(const Reglages *reglages);  /* remet l'affichage a 0 */
 
-int  dessinerMenu(void);                       /* retourne MENU_xxx     */
+int  dessinerMenu(void);                        /* retourne CHOIX_xxx   */
+int  dessinerOptions(Reglages *reglages);       /* CHOIX_RETOUR ou RIEN */
 void dessinerJeu(const Simulation *sim, float dt);
-void dessinerFin(const Simulation *sim, float dt);
+int  dessinerPause(const Simulation *sim, float dt);
+int  dessinerFin(const Simulation *sim, float dt);
+
+const char *nomSkinDrone(int skin);
+const char *nomSkinRobot(int skin);
 
 #endif

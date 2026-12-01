@@ -31,6 +31,13 @@ static void simulationVide(Simulation *sim)
     sim->robot.pos = sim->centre;
 }
 
+/* Deplace le robot sans attendre la lenteur due a la charge. */
+static void bougerRobot(Simulation *sim, int dl, int dc)
+{
+    sim->robot.attenteDeplacement = 0;
+    deplacerRobot(sim, dl, dc);
+}
+
 static void testInitialisation(void)
 {
     Simulation sim;
@@ -120,14 +127,14 @@ static void testRobot(void)
 
     /* dechet non detecte : pas de ramassage */
     placerDechet(&sim, 5, 6);
-    deplacerRobot(&sim, 0, 1);
+    bougerRobot(&sim, 0, 1);
     VERIFIER(sim.robot.charge == 0 && sim.grille[5][6] == DECHET,
              "un dechet non detecte n'est pas ramasse");
 
     /* dechet detecte : ramassage */
-    deplacerRobot(&sim, 0, -1);
+    bougerRobot(&sim, 0, -1);
     sim.connu[5][6] = 1;
-    deplacerRobot(&sim, 0, 1);
+    bougerRobot(&sim, 0, 1);
     VERIFIER(sim.robot.charge == 1 && sim.grille[5][6] == LIBRE
              && sim.nbPresents == 0, "dechet detecte ramasse");
 
@@ -137,7 +144,7 @@ static void testRobot(void)
         sim.connu[6 + i][6] = 1;
     }
     for (i = 0; i < CAPACITE_ROBOT; i++)
-        deplacerRobot(&sim, 1, 0);
+        bougerRobot(&sim, 1, 0);
     VERIFIER(sim.robot.charge == CAPACITE_ROBOT, "robot plein");
     VERIFIER(sim.grille[5 + CAPACITE_ROBOT][6] == DECHET
              && sim.evenement == EVT_ROBOT_PLEIN,
@@ -145,7 +152,7 @@ static void testRobot(void)
 
     /* depot au centre */
     sim.robot.pos.ligne = 5; sim.robot.pos.colonne = 4;
-    deplacerRobot(&sim, 0, 1);
+    bougerRobot(&sim, 0, 1);
     VERIFIER(sim.nbCollectes == CAPACITE_ROBOT + 0 && sim.robot.charge == 0
              && sim.evenement == EVT_DEPOT, "depot au centre");
 }
@@ -191,8 +198,22 @@ static void testBatterie(void)
     sim.robot.batterie = BATTERIE_MAX / 2;
     sim.robot.pos.ligne = 10; sim.robot.pos.colonne = 10;
     deplacerRobot(&sim, 0, 1);
-    VERIFIER(sim.robot.batterie == BATTERIE_MAX / 2 - COUT_ROBOT_CHARGE,
+    VERIFIER(sim.robot.batterie == BATTERIE_MAX / 2 - COUT_ROBOT_VIDE - COUT_PAR_DECHET,
              "le robot charge consomme plus");
+    sim.robot.charge = 3;
+    VERIFIER(coutDeplacementRobot(&sim.robot) == COUT_ROBOT_VIDE + 3 * COUT_PAR_DECHET,
+             "le cout augmente avec chaque dechet");
+    sim.robot.attenteDeplacement = 0;
+    sim.robot.pos.colonne = 10;
+    deplacerRobot(&sim, 0, 1);
+    deplacerRobot(&sim, 0, 1);
+    VERIFIER(sim.robot.pos.colonne == 11 && sim.robot.attenteDeplacement == 3 * LENTEUR_PAR_DECHET,
+             "robot plein : il doit attendre avant de rebouger");
+    while (sim.robot.attenteDeplacement > 0)
+        mettreAJourFil(&sim);
+    deplacerRobot(&sim, 0, 1);
+    VERIFIER(sim.robot.pos.colonne == 12, "le robot repart apres l'attente");
+    sim.robot.charge = 1;
 
     sim.drone.pos = sim.centre;
     sim.drone.batterie = BATTERIE_MAX - 5;
