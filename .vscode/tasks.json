@@ -2,21 +2,71 @@
     "version": "2.0.0",
     "tasks": [
         {
-            "label": "Compiler EcoBots",
+            "label": "Compiler EcoBots (graphique)",
             "type": "shell",
             "command": "gcc",
-            "args": ["-Wall", "-Wextra", "-std=c99", "-g", "-o", "ecobots.exe",
-                     "src/main.c", "src/simulation.c", "src/affichage.c", "src/console.c"],
-            "options": { "cwd": "${workspaceFolder}" },
-            "problemMatcher": ["$gcc"],
-            "group": { "kind": "build", "isDefault": true }
+            "args": [
+                "-Wall",
+                "-Wextra",
+                "-std=c99",
+                "-g",
+                "-Iraylib/include",
+                "-o",
+                "ecobots_graphique.exe",
+                "src/main_graphique.c",
+                "src/simulation.c",
+                "src/affichage_graphique.c",
+                "-Lraylib/lib",
+                "-lraylib",
+                "-lopengl32",
+                "-lgdi32",
+                "-lwinmm"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [
+                "$gcc"
+            ],
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            }
+        },
+        {
+            "label": "Compiler EcoBots (console)",
+            "type": "shell",
+            "command": "gcc",
+            "args": [
+                "-Wall",
+                "-Wextra",
+                "-std=c99",
+                "-g",
+                "-o",
+                "ecobots.exe",
+                "src/main.c",
+                "src/simulation.c",
+                "src/affichage.c",
+                "src/console.c"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [
+                "$gcc"
+            ],
+            "group": "build"
         },
         {
             "label": "Compiler et lancer les tests",
             "type": "shell",
             "command": "gcc -Wall -Wextra -std=c99 -o tests_simulation.exe tests/tests_simulation.c src/simulation.c; ./tests_simulation.exe",
-            "options": { "cwd": "${workspaceFolder}" },
-            "problemMatcher": ["$gcc"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [
+                "$gcc"
+            ],
             "group": "test"
         }
     ]

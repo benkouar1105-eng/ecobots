@@ -23,6 +23,7 @@
 #define NB_GRAINES          8   /* nombre de zones d'obstacles              */
 #define NB_STATIONS         2   /* stations de recharge (en plus du centre) */
 #define TAUX_ACCESSIBLE    90   /* % minimum de cases libres atteignables   */
+#define NB_BARRIERES        3   /* segments de barriere                     */
 
 /* ---------- Constantes de l'extension 2 (batterie) ---------- */
 #define BATTERIE_MAX      100   /* niveau de batterie maximal               */
@@ -52,6 +53,10 @@
 /* Contenu d'une case de la reserve */
 typedef enum { LIBRE, OBSTACLE, CENTRE, DECHET, STATION } TypeCase;
 
+/* Aspect d'un obstacle (utile seulement a l'affichage) */
+typedef enum { DECOR_AUCUN, DECOR_FORET, DECOR_EAU, DECOR_ROCHER,
+               DECOR_BARRIERE } TypeDecor;
+
 /* Coordonnees d'une case */
 typedef struct {
     int ligne;
@@ -77,6 +82,7 @@ typedef struct {
 typedef struct {
     TypeCase grille[HAUTEUR][LARGEUR]; /* carte de la reserve              */
     int connu[HAUTEUR][LARGEUR];       /* 1 si le dechet a ete detecte     */
+    TypeDecor decor[HAUTEUR][LARGEUR]; /* aspect des obstacles             */
     Position centre;                   /* position du centre de collecte   */
     Drone drone;
     Robot robot;

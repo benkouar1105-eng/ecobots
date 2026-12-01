@@ -42,3 +42,16 @@ Ce fichier sert de base à la partie 2 du compte rendu final.
   du retard.
 - `rechargerEngins` est appelé à chaque tour (extension 2).
 - Nouvelle condition de fin : robot à 0 de batterie hors d'une station.
+
+## Aspect des obstacles et version graphique
+
+- Nouveau type `TypeDecor` (`DECOR_FORET`, `DECOR_EAU`, `DECOR_ROCHER`,
+  `DECOR_BARRIERE`) et tableau `decor[HAUTEUR][LARGEUR]` dans `Simulation`.
+  Il ne change pas les règles (tous restent des `OBSTACLE`), il sert
+  seulement à l'affichage. La carte fixe utilise `#`, `~`, `^` et `=`.
+  `genererReserve` donne un type à chaque zone et ajoute `NB_BARRIERES`
+  segments de barrière.
+- Version graphique ajoutée en plus de la console (autorisée par le sujet) :
+  `affichage_graphique.c/.h` et `main_graphique.c`, avec raylib. Le module
+  simulation n'a pas changé pour cela, ce qui montre la séparation
+  moteur / IHM.
