@@ -26,12 +26,21 @@
 #define NB_BARRIERES        3   /* segments de barriere                     */
 
 /* ---------- Constantes de l'extension 2 (batterie) ---------- */
-#define BATTERIE_MAX      100   /* niveau de batterie maximal               */
-#define RECHARGE           10   /* points recuperes par tour sur station    */
+#define BATTERIE_MAX     1000   /* niveau de batterie maximal (= 100 %)     */
+#define RECHARGE           40   /* points recuperes par tour sur station    */
 #define SEUIL_ALERTE       20   /* alerte batterie faible (en %)            */
-#define COUT_DRONE          1   /* cout d'un deplacement du drone           */
-#define COUT_ROBOT_VIDE     1   /* cout d'un deplacement du robot vide      */
-#define COUT_ROBOT_CHARGE   2   /* cout d'un deplacement du robot charge    */
+#define COUT_DRONE          2   /* cout d'un deplacement du drone (0,2 %)   */
+#define COUT_ROBOT_VIDE     2   /* cout d'un deplacement du robot vide      */
+#define COUT_ROBOT_CHARGE   3   /* cout d'un deplacement du robot charge    */
+
+/* ---------- Extension 3 : retour automatique a la recharge ---------- */
+#define SEUIL_AUTO         15   /* en dessous (en %), l'engin rentre seul   */
+
+/* ---------- Extension 4 : fil de recuperation du robot ---------- */
+#define SEUIL_FIL          10   /* dechets collectes pour debloquer le fil  */
+#define ATTENTE_FIL        30   /* tours entre deux lancers (3 secondes)    */
+#define COUT_FIL           50   /* batterie consommee par un lancer (5 %)   */
+#define DUREE_ANIM_FIL      5   /* tours pendant lesquels le fil est visible */
 
 /* Raisons possibles de la fin de la simulation */
 #define FIN_AUCUNE          0
@@ -47,6 +56,11 @@
 #define EVT_DEPOT           3
 #define EVT_BLOQUE          4   /* deplacement refuse (obstacle / bord)  */
 #define EVT_BATTERIE_VIDE   5   /* engin immobilise, batterie a 0        */
+#define EVT_RETOUR_AUTO     6   /* un engin rentre seul se recharger     */
+#define EVT_FIL             7   /* dechet attrape avec le fil            */
+#define EVT_FIL_BLOQUE      8   /* fil pas encore debloque               */
+#define EVT_FIL_ATTENTE     9   /* fil en cours de rechargement          */
+#define EVT_FIL_SANS_CIBLE 10   /* aucun dechet detecte a attraper       */
 
 /* ---------- Types ---------- */
 
@@ -68,6 +82,7 @@ typedef struct {
     Position pos;
     int nbDeplacements;
     int batterie;          /* extension 2 : 0 a BATTERIE_MAX */
+    int retourAuto;        /* extension 3 : 1 si le drone rentre seul */
 } Drone;
 
 /* Robot de collecte */
@@ -76,6 +91,10 @@ typedef struct {
     int charge;            /* dechets transportes (0 a CAPACITE_ROBOT) */
     int nbDeplacements;
     int batterie;          /* extension 2 : 0 a BATTERIE_MAX */
+    int retourAuto;        /* extension 3 : 1 si le robot rentre seul */
+    int attenteFil;        /* extension 4 : tours avant le prochain lancer */
+    int animFil;           /* extension 4 : tours d'affichage du dernier fil */
+    Position cibleFil;     /* extension 4 : case visee par le dernier fil */
 } Robot;
 
 /* Etat complet de la simulation */
@@ -121,5 +140,16 @@ int  compterDechetsARamasser(const Simulation *sim);
 int  consommerBatterie(int *batterie, int cout);
 int  estStation(const Simulation *sim, Position pos);
 void rechargerEngins(Simulation *sim);
+int  pourcentageBatterie(int batterie);
+
+/* Extension 3 : retour automatique a la station la plus proche */
+int  directionVersStation(const Simulation *sim, Position depart,
+                          int *dl, int *dc);
+void gererRetourAuto(Simulation *sim);
+
+/* Extension 4 : fil de recuperation du robot */
+int  filDebloque(const Simulation *sim);
+int  lancerFil(Simulation *sim);
+void mettreAJourFil(Simulation *sim);
 
 #endif

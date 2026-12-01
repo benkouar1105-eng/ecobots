@@ -36,6 +36,7 @@ static void lireClavier(Simulation *sim)
             case 'j': case 'J': deplacerRobot(sim,  0, -1); break;
             case 'k': case 'K': deplacerRobot(sim,  1,  0); break;
             case 'l': case 'L': deplacerRobot(sim,  0,  1); break;
+            case 'f': case 'F': lancerFil(sim);             break;
             case 'x': case 'X': arreterSimulation(sim);     break;
             default: break;
         }
@@ -83,6 +84,8 @@ int main(void)
             faireApparaitreDechet(&sim);
             detecterDechets(&sim);
             rechargerEngins(&sim);
+            gererRetourAuto(&sim);
+            mettreAJourFil(&sim);
             sim.nbTours++;
             verifierFin(&sim);
             attente -= DELAI;

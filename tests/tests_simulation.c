@@ -188,14 +188,14 @@ static void testBatterie(void)
              "drone immobilise a 0 de batterie");
 
     sim.robot.charge = 1;
-    sim.robot.batterie = 50;
+    sim.robot.batterie = BATTERIE_MAX / 2;
     sim.robot.pos.ligne = 10; sim.robot.pos.colonne = 10;
     deplacerRobot(&sim, 0, 1);
-    VERIFIER(sim.robot.batterie == 50 - COUT_ROBOT_CHARGE,
+    VERIFIER(sim.robot.batterie == BATTERIE_MAX / 2 - COUT_ROBOT_CHARGE,
              "le robot charge consomme plus");
 
     sim.drone.pos = sim.centre;
-    sim.drone.batterie = 95;
+    sim.drone.batterie = BATTERIE_MAX - 5;
     rechargerEngins(&sim);
     VERIFIER(sim.drone.batterie == BATTERIE_MAX,
              "recharge sur le centre, plafonnee a BATTERIE_MAX");
@@ -210,6 +210,74 @@ static void testBatterie(void)
     verifierFin(&sim);
     VERIFIER(sim.enCours == 0 && sim.raisonFin == FIN_PANNE,
              "panne du robot hors station");
+}
+
+static void testRetourAuto(void)
+{
+    Simulation sim;
+    int i, dl, dc;
+    Position p;
+    simulationVide(&sim);           /* centre en (5, 5), aucune station */
+
+    p.ligne = 5; p.colonne = 9;
+    VERIFIER(directionVersStation(&sim, p, &dl, &dc) == 1 && dl == 0 && dc == -1,
+             "chemin le plus court vers le centre");
+    sim.grille[5][8] = OBSTACLE;
+    VERIFIER(directionVersStation(&sim, p, &dl, &dc) == 1 && dc == 0,
+             "le chemin contourne l'obstacle");
+    VERIFIER(directionVersStation(&sim, sim.centre, &dl, &dc) == 0,
+             "deja sur une station");
+
+    /* batterie basse : le robot rentre seul, sans que le joueur bouge */
+    sim.robot.pos.ligne = 5; sim.robot.pos.colonne = 12;
+    sim.robot.batterie = BATTERIE_MAX * (SEUIL_AUTO - 1) / 100;
+    gererRetourAuto(&sim);
+    VERIFIER(sim.robot.retourAuto == 1, "retour automatique declenche");
+    p = sim.robot.pos;
+    deplacerRobot(&sim, 1, 0);
+    VERIFIER(sim.robot.pos.ligne == p.ligne && sim.evenement == EVT_RETOUR_AUTO,
+             "le joueur ne pilote pas pendant le retour");
+    for (i = 0; i < 30 && !estStation(&sim, sim.robot.pos); i++)
+        gererRetourAuto(&sim);
+    VERIFIER(estStation(&sim, sim.robot.pos), "le robot arrive au centre");
+    for (i = 0; i < 100 && sim.robot.retourAuto; i++) {
+        rechargerEngins(&sim);
+        gererRetourAuto(&sim);
+    }
+    VERIFIER(sim.robot.retourAuto == 0 && sim.robot.batterie == BATTERIE_MAX,
+             "batterie pleine : le joueur reprend la main");
+}
+
+static void testFil(void)
+{
+    Simulation sim;
+    simulationVide(&sim);
+    sim.robot.pos.ligne = 10; sim.robot.pos.colonne = 10;
+    placerDechet(&sim, 18, 35);
+    sim.connu[18][35] = 1;
+
+    VERIFIER(lancerFil(&sim) == 0 && sim.evenement == EVT_FIL_BLOQUE,
+             "fil bloque avant SEUIL_FIL dechets");
+
+    sim.nbCollectes = SEUIL_FIL;
+    VERIFIER(lancerFil(&sim) == 1, "fil lance sur un dechet lointain");
+    VERIFIER(sim.grille[18][35] == LIBRE && sim.robot.charge == 1
+             && sim.robot.pos.colonne == 10, "dechet recupere sans bouger");
+    VERIFIER(sim.robot.batterie == BATTERIE_MAX - COUT_FIL, "le fil consomme de la batterie");
+
+    placerDechet(&sim, 2, 2);
+    sim.connu[2][2] = 1;
+    VERIFIER(lancerFil(&sim) == 0 && sim.evenement == EVT_FIL_ATTENTE,
+             "attente entre deux lancers");
+    while (sim.robot.attenteFil > 0)
+        mettreAJourFil(&sim);
+    VERIFIER(lancerFil(&sim) == 1, "nouveau lancer apres l'attente");
+
+    placerDechet(&sim, 3, 3);       /* pas detecte */
+    while (sim.robot.attenteFil > 0)
+        mettreAJourFil(&sim);
+    VERIFIER(lancerFil(&sim) == 0 && sim.evenement == EVT_FIL_SANS_CIBLE,
+             "pas de lancer sur un dechet non detecte");
 }
 
 static void testGeneration(void)
@@ -245,6 +313,8 @@ int main(void)
     testRobot();
     testFin();
     testBatterie();
+    testRetourAuto();
+    testFil();
     testGeneration();
 
     printf("%d tests, %d echec(s)\n", nbTests, nbEchecs);
