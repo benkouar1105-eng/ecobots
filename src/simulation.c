@@ -92,11 +92,16 @@ void initialiserSimulation(Simulation *sim, int carteAleatoire)
     sim->drone.pos = sim->centre;
     sim->drone.nbDeplacements = 0;
     sim->drone.batterie = BATTERIE_MAX;
+    sim->drone.retourAuto = 0;
 
     sim->robot.pos = sim->centre;
     sim->robot.charge = 0;
     sim->robot.nbDeplacements = 0;
     sim->robot.batterie = BATTERIE_MAX;
+    sim->robot.retourAuto = 0;
+    sim->robot.attenteFil = 0;
+    sim->robot.animFil = 0;
+    sim->robot.cibleFil = sim->centre;
 
     sim->nbPresents = 0;
     sim->nbDetectes = 0;
@@ -288,39 +293,65 @@ int deplacer(const Simulation *sim, Position *pos, int dl, int dc)
     return 1;
 }
 
-/* Deplace le drone si sa batterie le permet. */
-void deplacerDrone(Simulation *sim, int dl, int dc)
+/* Deplace le drone d'une case. Le retour automatique (gratuit) ne
+ * consomme pas de batterie. */
+static void avancerDrone(Simulation *sim, int dl, int dc, int gratuit)
 {
-    if (sim->drone.batterie < COUT_DRONE) {
+    if (!gratuit && sim->drone.batterie < COUT_DRONE) {
         sim->evenement = EVT_BATTERIE_VIDE;
         return;
     }
     if (deplacer(sim, &sim->drone.pos, dl, dc)) {
         sim->drone.nbDeplacements++;
-        consommerBatterie(&sim->drone.batterie, COUT_DRONE);
-        sim->evenement = EVT_AUCUN;
-    } else {
+        if (!gratuit) {
+            consommerBatterie(&sim->drone.batterie, COUT_DRONE);
+            sim->evenement = EVT_AUCUN;
+        }
+    } else if (!gratuit) {
         sim->evenement = EVT_BLOQUE;
     }
 }
 
-/* Deplace le robot si sa batterie le permet, puis ramasse ou depose. */
-void deplacerRobot(Simulation *sim, int dl, int dc)
+/* Deplace le robot d'une case, puis ramasse ou depose. */
+static void avancerRobot(Simulation *sim, int dl, int dc, int gratuit)
 {
     int cout = (sim->robot.charge > 0) ? COUT_ROBOT_CHARGE : COUT_ROBOT_VIDE;
 
-    if (sim->robot.batterie < cout) {
+    if (!gratuit && sim->robot.batterie < cout) {
         sim->evenement = EVT_BATTERIE_VIDE;
         return;
     }
     if (deplacer(sim, &sim->robot.pos, dl, dc)) {
         sim->robot.nbDeplacements++;
-        consommerBatterie(&sim->robot.batterie, cout);
-        sim->evenement = EVT_AUCUN;
+        if (!gratuit) {
+            consommerBatterie(&sim->robot.batterie, cout);
+            sim->evenement = EVT_AUCUN;
+        }
         gererRobot(sim);
-    } else {
+    } else if (!gratuit) {
         sim->evenement = EVT_BLOQUE;
     }
+}
+
+/* Deplacement du drone demande par le joueur (refuse pendant le retour
+ * automatique a la station). */
+void deplacerDrone(Simulation *sim, int dl, int dc)
+{
+    if (sim->drone.retourAuto) {
+        sim->evenement = EVT_RETOUR_AUTO;
+        return;
+    }
+    avancerDrone(sim, dl, dc, 0);
+}
+
+/* Deplacement du robot demande par le joueur. */
+void deplacerRobot(Simulation *sim, int dl, int dc)
+{
+    if (sim->robot.retourAuto) {
+        sim->evenement = EVT_RETOUR_AUTO;
+        return;
+    }
+    avancerRobot(sim, dl, dc, 0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -410,7 +441,7 @@ void verifierFin(Simulation *sim)
     } else if (sim->nbTours >= TOURS_MAX) {
         sim->enCours = 0;
         sim->raisonFin = FIN_TOURS;
-    } else if (sim->robot.batterie < COUT_ROBOT_VIDE
+    } else if (sim->robot.batterie < COUT_ROBOT_VIDE && !sim->robot.retourAuto
                && !estStation(sim, sim->robot.pos)) {
         sim->enCours = 0;
         sim->raisonFin = FIN_PANNE;
@@ -469,4 +500,187 @@ void rechargerEngins(Simulation *sim)
         if (sim->robot.batterie > BATTERIE_MAX)
             sim->robot.batterie = BATTERIE_MAX;
     }
+}
+
+/* Niveau de batterie en pourcentage (0 a 100). */
+int pourcentageBatterie(int batterie)
+{
+    return batterie * 100 / BATTERIE_MAX;
+}
+
+/* ------------------------------------------------------------------ */
+/* Extension 3 : retour automatique a la station la plus proche         */
+/* ------------------------------------------------------------------ */
+
+/* Cherche le plus court chemin de depart vers la station (ou le centre)
+ * la plus proche, par un parcours en largeur. Range dans dl, dc le
+ * premier pas a faire. Retourne 0 si aucune station n'est accessible
+ * (ou si depart est deja une station). */
+int directionVersStation(const Simulation *sim, Position depart, int *dl, int *dc)
+{
+    static Position file[HAUTEUR * LARGEUR];
+    static Position parent[HAUTEUR][LARGEUR];
+    int vu[HAUTEUR][LARGEUR];
+    int ddl[4] = { -1, 1, 0, 0 };
+    int ddc[4] = { 0, 0, -1, 1 };
+    int debut = 0, fin = 0, l, c, k;
+
+    if (estStation(sim, depart))
+        return 0;
+
+    for (l = 0; l < HAUTEUR; l++)
+        for (c = 0; c < LARGEUR; c++)
+            vu[l][c] = 0;
+    vu[depart.ligne][depart.colonne] = 1;
+    file[fin++] = depart;
+
+    while (debut < fin) {
+        Position p = file[debut++];
+        if (estStation(sim, p)) {
+            /* on remonte le chemin jusqu'a la case voisine du depart */
+            while (parent[p.ligne][p.colonne].ligne != depart.ligne
+                   || parent[p.ligne][p.colonne].colonne != depart.colonne)
+                p = parent[p.ligne][p.colonne];
+            *dl = p.ligne - depart.ligne;
+            *dc = p.colonne - depart.colonne;
+            return 1;
+        }
+        for (k = 0; k < 4; k++) {
+            int nl = p.ligne + ddl[k];
+            int nc = p.colonne + ddc[k];
+            if (estDansGrille(nl, nc) && !vu[nl][nc]
+                && sim->grille[nl][nc] != OBSTACLE) {
+                vu[nl][nc] = 1;
+                parent[nl][nc] = p;
+                file[fin].ligne = nl;
+                file[fin].colonne = nc;
+                fin++;
+            }
+        }
+    }
+    return 0;
+}
+
+/* A appeler a chaque tour. Sous SEUIL_AUTO %, un engin passe en retour
+ * automatique : il avance seul d'une case par tour vers la station la
+ * plus proche (sans consommer de batterie), se recharge, puis le joueur
+ * reprend la main quand la batterie est pleine. */
+void gererRetourAuto(Simulation *sim)
+{
+    int dl, dc;
+
+    /* drone */
+    if (!sim->drone.retourAuto
+        && pourcentageBatterie(sim->drone.batterie) < SEUIL_AUTO
+        && !estStation(sim, sim->drone.pos)) {
+        sim->drone.retourAuto = 1;
+        sim->evenement = EVT_RETOUR_AUTO;
+    }
+    if (sim->drone.retourAuto) {
+        if (estStation(sim, sim->drone.pos)) {
+            if (sim->drone.batterie >= BATTERIE_MAX)
+                sim->drone.retourAuto = 0;      /* le joueur reprend la main */
+        } else if (directionVersStation(sim, sim->drone.pos, &dl, &dc)) {
+            avancerDrone(sim, dl, dc, 1);
+        } else {
+            sim->drone.retourAuto = 0;          /* aucune station accessible */
+        }
+    }
+
+    /* robot */
+    if (!sim->robot.retourAuto
+        && pourcentageBatterie(sim->robot.batterie) < SEUIL_AUTO
+        && !estStation(sim, sim->robot.pos)) {
+        sim->robot.retourAuto = 1;
+        sim->evenement = EVT_RETOUR_AUTO;
+    }
+    if (sim->robot.retourAuto) {
+        if (estStation(sim, sim->robot.pos)) {
+            if (sim->robot.batterie >= BATTERIE_MAX)
+                sim->robot.retourAuto = 0;
+        } else if (directionVersStation(sim, sim->robot.pos, &dl, &dc)) {
+            avancerRobot(sim, dl, dc, 1);
+        } else {
+            sim->robot.retourAuto = 0;
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Extension 4 : fil de recuperation du robot                           */
+/* ------------------------------------------------------------------ */
+
+/* Le fil est disponible a partir de SEUIL_FIL dechets collectes. */
+int filDebloque(const Simulation *sim)
+{
+    return sim->nbCollectes >= SEUIL_FIL;
+}
+
+/* Le robot lance son fil sur le dechet detecte le plus proche, ou qu'il
+ * soit dans la reserve, et le recupere sans se deplacer.
+ * Retourne 1 si un dechet a ete attrape. */
+int lancerFil(Simulation *sim)
+{
+    int l, c, meilleur = -1;
+    Position cible = sim->robot.pos;
+
+    if (!filDebloque(sim)) {
+        sim->evenement = EVT_FIL_BLOQUE;
+        return 0;
+    }
+    if (sim->robot.retourAuto) {
+        sim->evenement = EVT_RETOUR_AUTO;
+        return 0;
+    }
+    if (sim->robot.attenteFil > 0) {
+        sim->evenement = EVT_FIL_ATTENTE;
+        return 0;
+    }
+    if (sim->robot.charge >= CAPACITE_ROBOT) {
+        sim->evenement = EVT_ROBOT_PLEIN;
+        return 0;
+    }
+    if (sim->robot.batterie < COUT_FIL) {
+        sim->evenement = EVT_BATTERIE_VIDE;
+        return 0;
+    }
+
+    /* dechet detecte le plus proche (distance au carre) */
+    for (l = 0; l < HAUTEUR; l++) {
+        for (c = 0; c < LARGEUR; c++) {
+            if (sim->grille[l][c] == DECHET && sim->connu[l][c]) {
+                int d = (l - sim->robot.pos.ligne) * (l - sim->robot.pos.ligne)
+                      + (c - sim->robot.pos.colonne) * (c - sim->robot.pos.colonne);
+                if (meilleur < 0 || d < meilleur) {
+                    meilleur = d;
+                    cible.ligne = l;
+                    cible.colonne = c;
+                }
+            }
+        }
+    }
+    if (meilleur < 0) {
+        sim->evenement = EVT_FIL_SANS_CIBLE;
+        return 0;
+    }
+
+    sim->grille[cible.ligne][cible.colonne] = LIBRE;
+    sim->connu[cible.ligne][cible.colonne] = 0;
+    sim->nbPresents--;
+    sim->robot.charge++;
+    consommerBatterie(&sim->robot.batterie, COUT_FIL);
+    sim->robot.attenteFil = ATTENTE_FIL;
+    sim->robot.animFil = DUREE_ANIM_FIL;
+    sim->robot.cibleFil = cible;
+    sim->evenement = EVT_FIL;
+    return 1;
+}
+
+/* A appeler a chaque tour : fait avancer les compteurs du fil. */
+void mettreAJourFil(Simulation *sim)
+{
+    if (sim->robot.attenteFil > 0)
+        sim->robot.attenteFil--;
+    if (sim->robot.animFil > 0)
+        sim->robot.animFil--;
 }

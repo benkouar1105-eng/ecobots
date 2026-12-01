@@ -25,6 +25,8 @@ static void traiterTouche(Simulation *sim, char touche)
         case 'J': deplacerRobot(sim,  0, -1); break;
         case 'K': deplacerRobot(sim,  1,  0); break;
         case 'L': deplacerRobot(sim,  0,  1); break;
+        /* extension 4 : fil de recuperation */
+        case 'F': lancerFil(sim); break;
         /* quitter */
         case 'X': arreterSimulation(sim); break;
         default: break;
@@ -64,6 +66,8 @@ int main(void)
         faireApparaitreDechet(&sim);
         detecterDechets(&sim);
         rechargerEngins(&sim);          /* extension 2 */
+        gererRetourAuto(&sim);          /* extension 3 */
+        mettreAJourFil(&sim);           /* extension 4 */
         sim.nbTours++;
         verifierFin(&sim);
 

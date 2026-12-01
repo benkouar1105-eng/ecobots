@@ -121,8 +121,9 @@ void afficherReserve(const Simulation *sim)
 }
 
 /* Affiche une jauge de batterie, en rouge sous le seuil d'alerte. */
-static void afficherBatterie(int ligne, const char *nom, int batterie)
+static void afficherBatterie(int ligne, const char *nom, int niveau, int retourAuto)
 {
+    int batterie = pourcentageBatterie(niveau);
     int i, nbBarres = batterie / 10;
 
     allerA(ligne, ECRAN_COLONNE_INFOS);
@@ -133,7 +134,11 @@ static void afficherBatterie(int ligne, const char *nom, int batterie)
         putchar(i < nbBarres ? '|' : ' ');
     couleurParDefaut();
     printf("] %3d%%", batterie);
-    if (batterie < SEUIL_ALERTE) {
+    if (retourAuto) {
+        changerCouleur(COULEUR_CYAN);
+        printf(" AUTO  ");
+        couleurParDefaut();
+    } else if (batterie < SEUIL_ALERTE) {
         changerCouleur(COULEUR_ROUGE);
         printf(" ALERTE");
         couleurParDefaut();
@@ -151,6 +156,11 @@ static const char *texteEvenement(int evenement)
         case EVT_DEPOT:         return "Chargement depose au centre";
         case EVT_BLOQUE:        return "Deplacement impossible";
         case EVT_BATTERIE_VIDE: return "Batterie vide : aller recharger";
+        case EVT_RETOUR_AUTO:   return "Retour automatique a la recharge";
+        case EVT_FIL:           return "Dechet attrape avec le fil !";
+        case EVT_FIL_BLOQUE:    return "Fil disponible a 10 dechets";
+        case EVT_FIL_ATTENTE:   return "Fil en cours de rechargement";
+        case EVT_FIL_SANS_CIBLE:return "Aucun dechet repere pour le fil";
         default:                return "";
     }
 }
@@ -171,8 +181,17 @@ void afficherInfos(const Simulation *sim)
     allerA(y + 4,  x); printf("Charge du robot   : %d / %d",
                               sim->robot.charge, CAPACITE_ROBOT);
 
-    afficherBatterie(y + 6, "Drone", sim->drone.batterie);
-    afficherBatterie(y + 7, "Robot", sim->robot.batterie);
+    afficherBatterie(y + 6, "Drone", sim->drone.batterie, sim->drone.retourAuto);
+    afficherBatterie(y + 7, "Robot", sim->robot.batterie, sim->robot.retourAuto);
+
+    allerA(y + 8, x);
+    if (!filDebloque(sim))
+        printf("Fil (F) : bloque, %d/%d collectes  ", sim->nbCollectes, SEUIL_FIL);
+    else if (sim->robot.attenteFil > 0)
+        printf("Fil (F) : recharge %d.%d s           ",
+               sim->robot.attenteFil / 10, sim->robot.attenteFil % 10);
+    else
+        printf("Fil (F) : pret                     ");
 
     allerA(y + 9,  x); changerCouleur(COULEUR_JAUNE);
     printf("%-34s", texteEvenement(sim->evenement));
@@ -181,18 +200,19 @@ void afficherInfos(const Simulation *sim)
     allerA(y + 11, x); printf("Touches :");
     allerA(y + 12, x); printf("  Z Q S D : drone (haut/gauche/bas/droite)");
     allerA(y + 13, x); printf("  I J K L : robot (haut/gauche/bas/droite)");
-    allerA(y + 14, x); printf("  X       : quitter");
+    allerA(y + 14, x); printf("  F       : lancer le fil du robot");
+    allerA(y + 15, x); printf("  X       : quitter");
 
-    allerA(y + 16, x); printf("Legende :");
-    allerA(y + 17, x);
+    allerA(y + 17, x); printf("Legende :");
+    allerA(y + 18, x);
     afficherCaractere('D', COULEUR_CYAN);       couleurParDefaut(); printf(" drone  ");
     afficherCaractere('R', COULEUR_JAUNE);      couleurParDefaut(); printf(" robot  ");
     afficherCaractere('*', COULEUR_BLANC);      couleurParDefaut(); printf(" dechet");
-    allerA(y + 18, x);
+    allerA(y + 19, x);
     afficherCaractere('C', COULEUR_ROUGE);      couleurParDefaut(); printf(" centre ");
     afficherCaractere('S', COULEUR_BLEU_CLAIR); couleurParDefaut(); printf(" station ");
     afficherCaractere('#', COULEUR_VERT_FONCE); couleurParDefaut(); printf(" foret");
-    allerA(y + 19, x);
+    allerA(y + 20, x);
     afficherCaractere('~', COULEUR_BLEU);       couleurParDefaut(); printf(" eau    ");
     afficherCaractere('^', COULEUR_GRIS_CLAIR); couleurParDefaut(); printf(" rochers ");
     afficherCaractere('=', COULEUR_JAUNE_FONCE); couleurParDefaut(); printf(" barriere");

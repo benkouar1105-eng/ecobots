@@ -433,19 +433,26 @@ static void barre(int x, int y, int l, float ratio, Color couleur)
 }
 
 /* Jauge de batterie : verte, orange, puis rouge clignotante sous l'alerte */
-static void jaugeBatterie(int x, int y, int l, const char *nom, int batterie, float temps)
+static void jaugeBatterie(int x, int y, int l, const char *nom, int niveau, int retourAuto, float temps)
 {
+    int batterie = pourcentageBatterie(niveau);
     Color c = (batterie >= 50) ? C_ACCENT
             : (batterie >= SEUIL_ALERTE) ? (Color){ 240, 170, 50, 255 }
             : (Color){ 235, 70, 60, 255 };
     char texte[32];
 
     DrawText(nom, x, y, 18, C_TEXTE);
+    if (retourAuto) {
+        int lt = MeasureText("RETOUR AUTO", 14);
+        DrawRectangleRounded((Rectangle){ (float)x + 66, (float)y - 1, (float)lt + 14, 20 }, 0.5f, 6,
+                             (Color){ 60, 200, 230, 255 });
+        DrawText("RETOUR AUTO", x + 73, y + 3, 14, (Color){ 20, 30, 40, 255 });
+    }
     sprintf(texte, "%d %%", batterie);
     DrawText(texte, x + l - MeasureText(texte, 18), y, 18, c);
     if (batterie < SEUIL_ALERTE && fmodf(temps, 0.8f) < 0.4f)
         c = Fade(c, 0.4f);
-    barre(x, y + 24, l, batterie / (float)BATTERIE_MAX, c);
+    barre(x, y + 24, l, batterie / 100.0f, c);
 }
 
 /* Message du dernier evenement */
@@ -458,6 +465,11 @@ static const char *texteEvenement(int evenement, Color *couleur)
         case EVT_DEPOT:         *couleur = C_ACCENT; return "Depot au centre reussi";
         case EVT_BLOQUE:        *couleur = (Color){ 240, 170, 50, 255 }; return "Passage bloque";
         case EVT_BATTERIE_VIDE: *couleur = (Color){ 235, 70, 60, 255 }; return "Batterie vide : rechargez";
+        case EVT_RETOUR_AUTO:   *couleur = (Color){ 60, 200, 230, 255 }; return "Retour auto a la recharge";
+        case EVT_FIL:           *couleur = (Color){ 60, 200, 230, 255 }; return "Attrape avec le fil !";
+        case EVT_FIL_BLOQUE:    *couleur = C_TEXTE_DOUX; return "Fil : 10 dechets requis";
+        case EVT_FIL_ATTENTE:   *couleur = (Color){ 240, 170, 50, 255 }; return "Fil en recharge";
+        case EVT_FIL_SANS_CIBLE:*couleur = (Color){ 240, 170, 50, 255 }; return "Aucun dechet repere";
         default:                return "Pilotez le drone";
     }
 }
@@ -489,8 +501,8 @@ static void dessinerPanneau(const Simulation *sim, float temps)
     /* batteries */
     y += 84;
     DrawText("BATTERIES", x, y, 14, C_TEXTE_DOUX);
-    jaugeBatterie(x, y + 22, l, "Drone", sim->drone.batterie, temps);
-    jaugeBatterie(x, y + 70, l, "Robot", sim->robot.batterie, temps);
+    jaugeBatterie(x, y + 22, l, "Drone", sim->drone.batterie, sim->drone.retourAuto, temps);
+    jaugeBatterie(x, y + 70, l, "Robot", sim->robot.batterie, sim->robot.retourAuto, temps);
 
     /* benne du robot */
     y += 126;
@@ -500,8 +512,23 @@ static void dessinerPanneau(const Simulation *sim, float temps)
         DrawRectangleRounded(r, 0.3f, 6, (i < sim->robot.charge) ? C_ACCENT : (Color){ 50, 62, 74, 255 });
     }
 
+    /* fil de recuperation (extension 4) */
+    y += 64;
+    if (!filDebloque(sim)) {
+        sprintf(texte, "FIL (F) : %d / %d dechets", sim->nbCollectes, SEUIL_FIL);
+        DrawText(texte, x, y, 16, C_TEXTE_DOUX);
+        barre(x, y + 22, l, sim->nbCollectes / (float)SEUIL_FIL, (Color){ 120, 130, 140, 255 });
+    } else if (sim->robot.attenteFil > 0) {
+        DrawText("FIL (F) : recharge...", x, y, 16, (Color){ 240, 170, 50, 255 });
+        barre(x, y + 22, l, 1.0f - sim->robot.attenteFil / (float)ATTENTE_FIL,
+              (Color){ 240, 170, 50, 255 });
+    } else {
+        DrawText("FIL (F) : PRET !", x, y, 16, (Color){ 60, 200, 230, 255 });
+        barre(x, y + 22, l, 1.0f, (Color){ 60, 200, 230, 255 });
+    }
+
     /* evenement */
-    y += 72;
+    y += 48;
     msg = texteEvenement(sim->evenement, &couleurMsg);
     DrawRectangleRounded((Rectangle){ (float)x - 6, (float)y, (float)l + 12, 36 }, 0.3f, 6, (Color){ 36, 48, 60, 255 });
     DrawText(msg, x + 4, y + 10, 16, couleurMsg);
@@ -510,11 +537,11 @@ static void dessinerPanneau(const Simulation *sim, float temps)
     y += 54;
     DrawText("COMMANDES", x, y, 14, C_TEXTE_DOUX);
     DrawText("Drone : Z Q S D ou fleches", x, y + 22, 16, C_TEXTE);
-    DrawText("Robot : I J K L", x, y + 44, 16, C_TEXTE);
+    DrawText("Robot : I J K L    Fil : F", x, y + 44, 16, C_TEXTE);
     DrawText("Quitter : X ou Echap", x, y + 66, 16, C_TEXTE);
 
     /* legende */
-    y += 100;
+    y += 96;
     DrawText("LEGENDE", x, y, 14, C_TEXTE_DOUX);
     DrawRectangle(x, y + 22, 14, 14, (Color){ 200, 70, 55, 255 });
     DrawText("Centre", x + 22, y + 21, 16, C_TEXTE);
@@ -579,7 +606,7 @@ int dessinerMenu(void)
                 OBJECTIF_COLLECTE, TOURS_MAX);
         texteCentre(objectif, ECRAN_LARGEUR / 2, 490, 22, C_TEXTE);
     }
-    texteCentre("Drone : Z Q S D ou fleches     Robot : I J K L     Quitter : Echap",
+    texteCentre("Drone : Z Q S D ou fleches     Robot : I J K L     Fil : F     Quitter : Echap",
                 ECRAN_LARGEUR / 2, 530, 20, C_TEXTE_DOUX);
     EndTextureMode();
 
@@ -666,8 +693,25 @@ static void dessinerScene(const Simulation *sim, float dt)
         DrawRectangleLinesEx(zone, 2.0f, Fade((Color){ 120, 220, 255, 255 }, 0.6f));
     }
 
+    /* fil lance par le robot (extension 4) : une corde avec un crochet */
+    if (sim->robot.animFil > 0) {
+        Vector2 cible = centreCase(sim->robot.cibleFil);
+        float alpha = sim->robot.animFil / (float)DUREE_ANIM_FIL;
+        DrawLineEx(robotAffiche, cible, 4.0f, Fade((Color){ 60, 40, 20, 255 }, alpha));
+        DrawLineEx(robotAffiche, cible, 2.0f, Fade((Color){ 230, 200, 120, 255 }, alpha));
+        DrawRing(cible, 7, 10, 0, 360, 20, Fade((Color){ 60, 200, 230, 255 }, alpha));
+    }
+
     dessinerRobot(robotAffiche, sim->robot.charge, temps);
     dessinerDrone(droneAffiche, temps);
+
+    /* etiquette au-dessus d'un engin en retour automatique (extension 3) */
+    if (sim->robot.retourAuto)
+        texteCentre("AUTO", (int)robotAffiche.x, (int)robotAffiche.y - 30, 14,
+                    (Color){ 60, 200, 230, 255 });
+    if (sim->drone.retourAuto)
+        texteCentre("AUTO", (int)droneAffiche.x, (int)droneAffiche.y - 36, 14,
+                    (Color){ 60, 200, 230, 255 });
 
     dessinerPanneau(sim, temps);
 }
