@@ -13,6 +13,7 @@ void afficherCadre(void);
 void afficherReserve(const Simulation *sim);
 void afficherInfos(const Simulation *sim);
 void afficherBilan(const Simulation *sim);
+void afficherRejouer(void);
 void attendre(int ms);
 
 #endif

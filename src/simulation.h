@@ -31,14 +31,15 @@
 #define SEUIL_ALERTE       20   /* alerte batterie faible (en %)            */
 #define COUT_DRONE          2   /* cout d'un deplacement du drone (0,2 %)   */
 #define COUT_ROBOT_VIDE     2   /* cout d'un deplacement du robot vide      */
-#define COUT_ROBOT_CHARGE   3   /* cout d'un deplacement du robot charge    */
+#define COUT_PAR_DECHET     1   /* cout en plus par dechet transporte       */
+#define LENTEUR_PAR_DECHET  1   /* tours d'attente en plus par dechet       */
 
 /* ---------- Extension 3 : retour automatique a la recharge ---------- */
 #define SEUIL_AUTO         15   /* en dessous (en %), l'engin rentre seul   */
 
 /* ---------- Extension 4 : fil de recuperation du robot ---------- */
 #define SEUIL_FIL          10   /* dechets collectes pour debloquer le fil  */
-#define ATTENTE_FIL        30   /* tours entre deux lancers (3 secondes)    */
+#define ATTENTE_FIL       200   /* tours entre deux lancers (20 secondes)   */
 #define COUT_FIL           50   /* batterie consommee par un lancer (5 %)   */
 #define DUREE_ANIM_FIL      5   /* tours pendant lesquels le fil est visible */
 
@@ -92,6 +93,7 @@ typedef struct {
     int nbDeplacements;
     int batterie;          /* extension 2 : 0 a BATTERIE_MAX */
     int retourAuto;        /* extension 3 : 1 si le robot rentre seul */
+    int attenteDeplacement;/* tours avant de pouvoir rebouger (charge)  */
     int attenteFil;        /* extension 4 : tours avant le prochain lancer */
     int animFil;           /* extension 4 : tours d'affichage du dernier fil */
     Position cibleFil;     /* extension 4 : case visee par le dernier fil */
@@ -138,6 +140,7 @@ int  compterDechetsARamasser(const Simulation *sim);
 
 /* Extension 2 : batterie */
 int  consommerBatterie(int *batterie, int cout);
+int  coutDeplacementRobot(const Robot *robot);
 int  estStation(const Simulation *sim, Position pos);
 void rechargerEngins(Simulation *sim);
 int  pourcentageBatterie(int batterie);

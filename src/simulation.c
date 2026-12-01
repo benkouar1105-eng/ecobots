@@ -99,6 +99,7 @@ void initialiserSimulation(Simulation *sim, int carteAleatoire)
     sim->robot.nbDeplacements = 0;
     sim->robot.batterie = BATTERIE_MAX;
     sim->robot.retourAuto = 0;
+    sim->robot.attenteDeplacement = 0;
     sim->robot.attenteFil = 0;
     sim->robot.animFil = 0;
     sim->robot.cibleFil = sim->centre;
@@ -315,7 +316,7 @@ static void avancerDrone(Simulation *sim, int dl, int dc, int gratuit)
 /* Deplace le robot d'une case, puis ramasse ou depose. */
 static void avancerRobot(Simulation *sim, int dl, int dc, int gratuit)
 {
-    int cout = (sim->robot.charge > 0) ? COUT_ROBOT_CHARGE : COUT_ROBOT_VIDE;
+    int cout = coutDeplacementRobot(&sim->robot);
 
     if (!gratuit && sim->robot.batterie < cout) {
         sim->evenement = EVT_BATTERIE_VIDE;
@@ -325,6 +326,8 @@ static void avancerRobot(Simulation *sim, int dl, int dc, int gratuit)
         sim->robot.nbDeplacements++;
         if (!gratuit) {
             consommerBatterie(&sim->robot.batterie, cout);
+            /* plus le robot est charge, plus il est lent */
+            sim->robot.attenteDeplacement = sim->robot.charge * LENTEUR_PAR_DECHET;
             sim->evenement = EVT_AUCUN;
         }
         gererRobot(sim);
@@ -351,6 +354,8 @@ void deplacerRobot(Simulation *sim, int dl, int dc)
         sim->evenement = EVT_RETOUR_AUTO;
         return;
     }
+    if (sim->robot.attenteDeplacement > 0)
+        return;            /* robot charge : il n'a pas fini son pas */
     avancerRobot(sim, dl, dc, 0);
 }
 
@@ -441,7 +446,7 @@ void verifierFin(Simulation *sim)
     } else if (sim->nbTours >= TOURS_MAX) {
         sim->enCours = 0;
         sim->raisonFin = FIN_TOURS;
-    } else if (sim->robot.batterie < COUT_ROBOT_VIDE && !sim->robot.retourAuto
+    } else if (sim->robot.batterie < coutDeplacementRobot(&sim->robot) && !sim->robot.retourAuto
                && !estStation(sim, sim->robot.pos)) {
         sim->enCours = 0;
         sim->raisonFin = FIN_PANNE;
@@ -500,6 +505,12 @@ void rechargerEngins(Simulation *sim)
         if (sim->robot.batterie > BATTERIE_MAX)
             sim->robot.batterie = BATTERIE_MAX;
     }
+}
+
+/* Cout d'un deplacement du robot : il augmente avec sa charge. */
+int coutDeplacementRobot(const Robot *robot)
+{
+    return COUT_ROBOT_VIDE + robot->charge * COUT_PAR_DECHET;
 }
 
 /* Niveau de batterie en pourcentage (0 a 100). */
@@ -679,6 +690,8 @@ int lancerFil(Simulation *sim)
 /* A appeler a chaque tour : fait avancer les compteurs du fil. */
 void mettreAJourFil(Simulation *sim)
 {
+    if (sim->robot.attenteDeplacement > 0)
+        sim->robot.attenteDeplacement--;
     if (sim->robot.attenteFil > 0)
         sim->robot.attenteFil--;
     if (sim->robot.animFil > 0)

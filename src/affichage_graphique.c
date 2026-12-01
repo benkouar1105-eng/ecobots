@@ -7,23 +7,25 @@
  * Ici, tout est dessine avec des formes simples (rectangles, cercles,
  * triangles, lignes) : aucune image externe n'est necessaire.
  *
- * On dessine d'abord sur un ecran "virtuel" de ECRAN_LARGEUR x
- * ECRAN_HAUTEUR pixels (une RenderTexture2D), puis cet ecran est agrandi
- * pour remplir la fenetre, quelle que soit sa taille.
+ * On dessine d'abord sur un ecran "virtuel" (une RenderTexture2D) qui a
+ * les memes proportions que la fenetre. La zone de jeu (ZONE_LARGEUR x
+ * ZONE_HAUTEUR) est centree dessus avec une Camera2D, puis l'ecran
+ * virtuel est agrandi pour remplir toute la fenetre, plein ecran compris.
  *
  * Ce module ne modifie jamais la simulation (const Simulation *).
  */
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "raylib.h"
 #include "affichage_graphique.h"
 
-/* Position de la grille et du panneau sur l'ecran virtuel */
+/* Position de la grille et du panneau dans la zone de jeu */
 #define GRILLE_X     24
 #define GRILLE_Y     84
 #define PANNEAU_X   (GRILLE_X + LARGEUR * TAILLE_CASE + 24)
 #define PANNEAU_Y    GRILLE_Y
-#define PANNEAU_L   (ECRAN_LARGEUR - PANNEAU_X - 24)
+#define PANNEAU_L   (ZONE_LARGEUR - PANNEAU_X - 24)
 #define PANNEAU_H   (HAUTEUR * TAILLE_CASE)
 
 /* Couleurs du jeu */
@@ -40,12 +42,38 @@
 #define C_TEXTE       (Color){ 230, 236, 240, 255 }
 #define C_TEXTE_DOUX  (Color){ 150, 165, 175, 255 }
 #define C_ACCENT      (Color){ 96, 200, 120, 255 }
+#define C_CYAN        (Color){ 60, 200, 230, 255 }
+#define C_ORANGE      (Color){ 240, 170, 50, 255 }
+#define C_ROUGE       (Color){ 235, 70, 60, 255 }
 
-/* Ecran virtuel et position lissee des engins (pour des deplacements
- * fluides a l'ecran : uniquement de l'affichage). */
-static RenderTexture2D ecran;
-static Vector2 droneAffiche, robotAffiche;
+/* Effets visuels : petites particules et textes flottants */
+#define NB_PARTICULES 160
+#define NB_TEXTES      12
+
+typedef struct {
+    Vector2 pos, vitesse;
+    float vie, vieMax, taille;
+    Color couleur;
+} Particule;
+
+typedef struct {
+    Vector2 pos;
+    float vie;
+    char texte[24];
+    Color couleur;
+} TexteFlottant;
+
+/* Etat de l'affichage (uniquement de l'affichage, pas de la simulation) */
+static RenderTexture2D ecran;              /* ecran virtuel                 */
+static int ecranL = 0, ecranH = 0;         /* sa taille                     */
+static float decalX = 0, decalY = 0;       /* position de la zone de jeu    */
+static Vector2 droneAffiche, robotAffiche; /* positions lissees des engins  */
 static int positionsInitialisees = 0;
+static int skinDrone = 0, skinRobot = 0;
+static Particule particules[NB_PARTICULES];
+static TexteFlottant textes[NB_TEXTES];
+static int ancienneCharge = 0, anciensCollectes = 0, anciensDetectes = 0;
+static int choixClavier = 0;               /* bouton selectionne au clavier */
 
 /* ------------------------------------------------------------------ */
 /* Outils                                                               */
@@ -93,83 +121,136 @@ static void texteCentre(const char *texte, int x, int y, int taille, Color coule
     DrawText(texte, x - MeasureText(texte, taille) / 2, y, taille, couleur);
 }
 
-/* Echelle et decalage pour afficher l'ecran virtuel dans la fenetre */
-static float echelleFenetre(float *decalX, float *decalY)
+/* Adapte la taille de l'ecran virtuel aux proportions de la fenetre :
+ * la zone de jeu garde sa taille, on ajoute des marges sur les cotes ou
+ * en haut et en bas. Ainsi l'image remplit toute la fenetre. */
+static void ajusterEcran(void)
 {
-    float ex = (float)GetScreenWidth() / ECRAN_LARGEUR;
-    float ey = (float)GetScreenHeight() / ECRAN_HAUTEUR;
-    float e = ex < ey ? ex : ey;
-    *decalX = (GetScreenWidth() - ECRAN_LARGEUR * e) / 2.0f;
-    *decalY = (GetScreenHeight() - ECRAN_HAUTEUR * e) / 2.0f;
-    return e;
+    int fl = GetScreenWidth(), fh = GetScreenHeight();
+    int l = ZONE_LARGEUR, h = ZONE_HAUTEUR;
+
+    if (fl <= 0 || fh <= 0)
+        return;
+    if ((float)fl / fh < (float)ZONE_LARGEUR / ZONE_HAUTEUR)
+        h = ZONE_LARGEUR * fh / fl;        /* fenetre plus haute : marges en haut/bas */
+    else
+        l = ZONE_HAUTEUR * fl / fh;        /* fenetre plus large : marges a gauche/droite */
+
+    if (l != ecranL || h != ecranH) {
+        if (ecranL > 0)
+            UnloadRenderTexture(ecran);
+        ecran = LoadRenderTexture(l, h);
+        SetTextureFilter(ecran.texture, TEXTURE_FILTER_BILINEAR);
+        ecranL = l;
+        ecranH = h;
+    }
+    decalX = (ecranL - ZONE_LARGEUR) / 2.0f;
+    decalY = (ecranH - ZONE_HAUTEUR) / 2.0f;
 }
 
-/* Position de la souris sur l'ecran virtuel */
-static Vector2 sourisVirtuelle(void)
+/* Camera qui place la zone de jeu au centre de l'ecran virtuel */
+static Camera2D cameraZone(void)
 {
-    float dx, dy;
-    float e = echelleFenetre(&dx, &dy);
+    Camera2D cam = { 0 };
+    cam.offset = (Vector2){ decalX, decalY };
+    cam.zoom = 1.0f;
+    return cam;
+}
+
+/* Position de la souris dans la zone de jeu */
+static Vector2 sourisZone(void)
+{
     Vector2 s = GetMousePosition();
-    s.x = (s.x - dx) / e;
-    s.y = (s.y - dy) / e;
+    float e = (float)GetScreenWidth() / ecranL;
+    s.x = s.x / e - decalX;
+    s.y = s.y / e - decalY;
     return s;
 }
 
-/* Copie l'ecran virtuel dans la fenetre (agrandi, sans deformation) */
+/* Copie l'ecran virtuel dans toute la fenetre */
 static void afficherEcranVirtuel(void)
 {
-    float dx, dy;
-    float e = echelleFenetre(&dx, &dy);
-    Rectangle source = { 0, 0, (float)ECRAN_LARGEUR, -(float)ECRAN_HAUTEUR };
-    Rectangle dest = { dx, dy, ECRAN_LARGEUR * e, ECRAN_HAUTEUR * e };
-    Vector2 origine = { 0, 0 };
+    Rectangle source = { 0, 0, (float)ecranL, -(float)ecranH };
+    Rectangle dest = { 0, 0, (float)GetScreenWidth(), (float)GetScreenHeight() };
 
     BeginDrawing();
     ClearBackground(BLACK);
-    DrawTexturePro(ecran.texture, source, dest, origine, 0.0f, WHITE);
+    DrawTexturePro(ecran.texture, source, dest, (Vector2){ 0, 0 }, 0.0f, WHITE);
     EndDrawing();
+}
+
+/* Fond des marges autour de la zone de jeu : prairie sombre */
+static void dessinerFondMarges(void)
+{
+    int l, c;
+    ClearBackground(C_FOND);
+    for (l = 0; l < ecranH / 48 + 1; l++)
+        for (c = 0; c < ecranL / 48 + 1; c++)
+            DrawRectangle(c * 48, l * 48, 48, 48,
+                          ((l + c) % 2) ? (Color){ 20, 32, 27, 255 } : (Color){ 17, 27, 23, 255 });
 }
 
 /* ------------------------------------------------------------------ */
 /* Fenetre                                                              */
 /* ------------------------------------------------------------------ */
 
-void ouvrirFenetre(void)
+void ouvrirFenetre(int pleinEcran)
 {
-    int largeur, hauteur, moniteur;
+    int moniteur, largeur, hauteur;
+    float e;
 
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT);
-    InitWindow(ECRAN_LARGEUR, ECRAN_HAUTEUR, "EcoBots - protection d'une reserve naturelle");
+    InitWindow(ZONE_LARGEUR, ZONE_HAUTEUR, "EcoBots - protection d'une reserve naturelle");
     SetExitKey(KEY_NULL);          /* Echap est gere par le programme */
     SetTargetFPS(60);
 
-    /* fenetre a 90 % de l'ecran si l'ecran est plus petit */
+    /* en fenetre : 85 % de l'ecran, centree */
     moniteur = GetCurrentMonitor();
     largeur = GetMonitorWidth(moniteur);
     hauteur = GetMonitorHeight(moniteur);
-    if (largeur > 0 && hauteur > 0
-        && (largeur < ECRAN_LARGEUR || hauteur < ECRAN_HAUTEUR + 60)) {
-        float e = 0.9f * largeur / ECRAN_LARGEUR;
-        if (0.85f * hauteur / ECRAN_HAUTEUR < e)
-            e = 0.85f * hauteur / ECRAN_HAUTEUR;
-        SetWindowSize((int)(ECRAN_LARGEUR * e), (int)(ECRAN_HAUTEUR * e));
-        SetWindowPosition((largeur - (int)(ECRAN_LARGEUR * e)) / 2,
-                          (hauteur - (int)(ECRAN_HAUTEUR * e)) / 2);
+    if (largeur > 0 && hauteur > 0) {
+        e = 0.85f * largeur / ZONE_LARGEUR;
+        if (0.85f * hauteur / ZONE_HAUTEUR < e)
+            e = 0.85f * hauteur / ZONE_HAUTEUR;
+        SetWindowSize((int)(ZONE_LARGEUR * e), (int)(ZONE_HAUTEUR * e));
+        SetWindowPosition((largeur - (int)(ZONE_LARGEUR * e)) / 2,
+                          (hauteur - (int)(ZONE_HAUTEUR * e)) / 2);
     }
+    if (pleinEcran)
+        changerPleinEcran(1);
+    ajusterEcran();
+}
 
-    ecran = LoadRenderTexture(ECRAN_LARGEUR, ECRAN_HAUTEUR);
-    SetTextureFilter(ecran.texture, TEXTURE_FILTER_BILINEAR);
+/* Plein ecran "sans bordure" : la fenetre prend tout l'ecran, sans
+ * changer la resolution (plus fiable que le plein ecran exclusif). */
+void changerPleinEcran(int pleinEcran)
+{
+    if (pleinEcran != IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE))
+        ToggleBorderlessWindowed();
 }
 
 void fermerFenetre(void)
 {
-    UnloadRenderTexture(ecran);
+    if (ecranL > 0)
+        UnloadRenderTexture(ecran);
     CloseWindow();
 }
 
 int fenetreFermee(void)
 {
     return WindowShouldClose();
+}
+
+/* Remet l'affichage a zero avant une nouvelle partie */
+void preparerPartie(const Reglages *reglages)
+{
+    int i;
+    skinDrone = reglages->skinDrone;
+    skinRobot = reglages->skinRobot;
+    positionsInitialisees = 0;
+    ancienneCharge = anciensCollectes = anciensDetectes = 0;
+    for (i = 0; i < NB_PARTICULES; i++) particules[i].vie = 0;
+    for (i = 0; i < NB_TEXTES; i++) textes[i].vie = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -363,59 +444,228 @@ static void dessinerDechet(int l, int c, float temps)
 }
 
 /* ------------------------------------------------------------------ */
-/* Dessin des engins                                                    */
+/* Dessin des engins (avec leurs skins)                                 */
 /* ------------------------------------------------------------------ */
 
-/* Robot de collecte vu de dessus : chenilles, carrosserie, benne */
-static void dessinerRobot(Vector2 p, int charge, float temps)
+const char *nomSkinRobot(int skin)
 {
-    int i;
-    float vibration = sinf(temps * 30) * 0.4f;
+    switch (skin) {
+        case 1:  return "Commando";
+        case 2:  return "Neon";
+        default: return "Chantier";
+    }
+}
 
-    DrawEllipse((int)p.x + 3, (int)p.y + 5, 15, 13, Fade(BLACK, 0.35f));
+const char *nomSkinDrone(int skin)
+{
+    switch (skin) {
+        case 1:  return "Furtif";
+        case 2:  return "Abeille";
+        default: return "Eclaireur";
+    }
+}
+
+/* Robot de collecte vu de dessus : chenilles, carrosserie, benne.
+ * echelle permet de le dessiner en grand dans les menus. */
+static void dessinerRobotSkin(Vector2 p, int charge, float temps, int skin, float echelle)
+{
+    Color carrosserie, cabine, chenille, detail;
+    float k = echelle, vibration = sinf(temps * 30) * 0.4f * k;
+    int i;
+
+    switch (skin) {
+        case 1:  /* Commando : kaki, taches de camouflage */
+            carrosserie = (Color){ 96, 112, 60, 255 };  cabine = (Color){ 40, 50, 30, 255 };
+            chenille = (Color){ 30, 32, 28, 255 };      detail = (Color){ 70, 82, 44, 255 };
+            break;
+        case 2:  /* Neon : blanc, lumieres bleues */
+            carrosserie = (Color){ 235, 240, 245, 255 }; cabine = (Color){ 20, 30, 50, 255 };
+            chenille = (Color){ 40, 44, 60, 255 };       detail = C_CYAN;
+            break;
+        default: /* Chantier : jaune */
+            carrosserie = (Color){ 240, 180, 30, 255 }; cabine = (Color){ 60, 90, 120, 255 };
+            chenille = (Color){ 40, 40, 44, 255 };      detail = (Color){ 40, 40, 40, 255 };
+            break;
+    }
+
+    if (skin == 2)   /* halo lumineux */
+        DrawCircleV(p, 22 * k, Fade(C_CYAN, 0.15f + 0.08f * sinf(temps * 4)));
+    DrawEllipse((int)(p.x + 3 * k), (int)(p.y + 5 * k), 15 * k, 13 * k, Fade(BLACK, 0.35f));
     /* chenilles */
-    DrawRectangleRounded((Rectangle){ p.x - 14, p.y - 12, 6, 24 }, 0.4f, 4, (Color){ 40, 40, 44, 255 });
-    DrawRectangleRounded((Rectangle){ p.x + 8, p.y - 12, 6, 24 }, 0.4f, 4, (Color){ 40, 40, 44, 255 });
+    DrawRectangleRounded((Rectangle){ p.x - 14 * k, p.y - 12 * k, 6 * k, 24 * k }, 0.4f, 4, chenille);
+    DrawRectangleRounded((Rectangle){ p.x + 8 * k, p.y - 12 * k, 6 * k, 24 * k }, 0.4f, 4, chenille);
     for (i = 0; i < 5; i++) {
-        DrawLine((int)p.x - 14, (int)(p.y - 10 + i * 5 + vibration), (int)p.x - 8,
-                 (int)(p.y - 10 + i * 5 + vibration), (Color){ 90, 90, 95, 255 });
-        DrawLine((int)p.x + 8, (int)(p.y - 10 + i * 5 + vibration), (int)p.x + 14,
-                 (int)(p.y - 10 + i * 5 + vibration), (Color){ 90, 90, 95, 255 });
+        float y = p.y + (-10 + i * 5) * k + vibration;
+        DrawLineEx((Vector2){ p.x - 14 * k, y }, (Vector2){ p.x - 8 * k, y }, k, (Color){ 90, 90, 95, 255 });
+        DrawLineEx((Vector2){ p.x + 8 * k, y }, (Vector2){ p.x + 14 * k, y }, k, (Color){ 90, 90, 95, 255 });
     }
     /* carrosserie */
-    DrawRectangleRounded((Rectangle){ p.x - 9, p.y - 11, 18, 22 }, 0.35f, 6, (Color){ 240, 180, 30, 255 });
-    DrawRectangleRounded((Rectangle){ p.x - 6, p.y - 10, 12, 6 }, 0.4f, 4, (Color){ 60, 90, 120, 255 });
-    DrawRectangle((int)p.x - 5, (int)p.y - 9, 4, 2, Fade(WHITE, 0.6f));
+    DrawRectangleRounded((Rectangle){ p.x - 9 * k, p.y - 11 * k, 18 * k, 22 * k }, 0.35f, 6, carrosserie);
+    if (skin == 1) {
+        DrawCircleV((Vector2){ p.x - 4 * k, p.y - 2 * k }, 3 * k, detail);
+        DrawCircleV((Vector2){ p.x + 4 * k, p.y + 6 * k }, 2.5f * k, detail);
+    }
+    if (skin == 0) {   /* bandes de chantier */
+        for (i = 0; i < 3; i++)
+            DrawLineEx((Vector2){ p.x - 8 * k + i * 6 * k, p.y + 10 * k },
+                       (Vector2){ p.x - 4 * k + i * 6 * k, p.y + 6 * k }, 2 * k, detail);
+    }
+    DrawRectangleRounded((Rectangle){ p.x - 6 * k, p.y - 10 * k, 12 * k, 6 * k }, 0.4f, 4, cabine);
+    DrawRectangle((int)(p.x - 5 * k), (int)(p.y - 9 * k), (int)(4 * k), (int)(2 * k), Fade(WHITE, 0.6f));
+    if (skin == 2) {
+        DrawRectangle((int)(p.x - 9 * k), (int)(p.y - 1 * k), (int)(18 * k), (int)(1.5f * k), C_CYAN);
+    }
     /* benne : une case par dechet transporte */
     for (i = 0; i < CAPACITE_ROBOT; i++) {
-        Color case_benne = (i < charge) ? (Color){ 70, 200, 90, 255 } : (Color){ 120, 90, 20, 255 };
-        DrawRectangle((int)p.x - 7 + i * 5, (int)p.y + 1, 4, 7, case_benne);
+        Color c = (i < charge) ? (Color){ 70, 200, 90, 255 } : (Color){ 60, 50, 30, 255 };
+        DrawRectangle((int)(p.x + (-7 + i * 5) * k), (int)(p.y + 1 * k), (int)(4 * k), (int)(7 * k), c);
     }
 }
 
 /* Drone vu de dessus : ombre au sol, 4 bras, helices qui tournent */
-static void dessinerDrone(Vector2 p, float temps)
+static void dessinerDroneSkin(Vector2 p, float temps, int skin, float echelle)
 {
+    float k = echelle;
+    float flottement = 2.0f * sinf(temps * 3) * k;
+    Vector2 corps = { p.x, p.y - 6 * k + flottement };
+    Color bras, coque, oeil;
     int i;
-    float flottement = 2.0f * sinf(temps * 3);
-    Vector2 corps = { p.x, p.y - 6 + flottement };
 
-    /* l'ombre reste au sol, le drone vole un peu au-dessus */
-    DrawEllipse((int)p.x + 6, (int)p.y + 8, 13, 6, Fade(BLACK, 0.25f));
+    switch (skin) {
+        case 1:  bras = (Color){ 20, 20, 24, 255 }; coque = (Color){ 30, 30, 34, 255 }; oeil = C_ROUGE; break;
+        case 2:  bras = (Color){ 40, 30, 10, 255 }; coque = (Color){ 250, 200, 40, 255 }; oeil = (Color){ 30, 20, 0, 255 }; break;
+        default: bras = (Color){ 50, 55, 60, 255 }; coque = (Color){ 40, 44, 52, 255 }; oeil = C_CYAN; break;
+    }
+
+    DrawEllipse((int)(p.x + 6 * k), (int)(p.y + 8 * k), 13 * k, 6 * k, Fade(BLACK, 0.25f));
     for (i = 0; i < 4; i++) {
         float angle = PI / 4 + i * PI / 2;
-        Vector2 bout = { corps.x + 12 * cosf(angle), corps.y + 12 * sinf(angle) };
         float a = temps * 25 + i;
-        DrawLineEx(corps, bout, 3.0f, (Color){ 50, 55, 60, 255 });
-        DrawCircleV(bout, 7, Fade((Color){ 200, 220, 230, 255 }, 0.35f));
-        DrawLineEx((Vector2){ bout.x - 7 * cosf(a), bout.y - 7 * sinf(a) },
-                   (Vector2){ bout.x + 7 * cosf(a), bout.y + 7 * sinf(a) }, 2.0f,
-                   (Color){ 230, 240, 245, 220 });
-        DrawCircleV(bout, 2, (Color){ 30, 30, 30, 255 });
+        Vector2 bout = { corps.x + 12 * k * cosf(angle), corps.y + 12 * k * sinf(angle) };
+        DrawLineEx(corps, bout, 3.0f * k, bras);
+        if (skin == 2) {   /* ailes d'abeille translucides */
+            DrawEllipse((int)bout.x, (int)bout.y, 8 * k, 5 * k,
+                        Fade((Color){ 220, 240, 255, 255 }, 0.35f + 0.15f * sinf(temps * 40 + i)));
+        } else {
+            DrawCircleV(bout, 7 * k, Fade((Color){ 200, 220, 230, 255 }, 0.35f));
+            DrawLineEx((Vector2){ bout.x - 7 * k * cosf(a), bout.y - 7 * k * sinf(a) },
+                       (Vector2){ bout.x + 7 * k * cosf(a), bout.y + 7 * k * sinf(a) }, 2.0f * k,
+                       (Color){ 230, 240, 245, 220 });
+        }
+        DrawCircleV(bout, 2 * k, (Color){ 30, 30, 30, 255 });
     }
-    DrawCircleV(corps, 7, (Color){ 40, 44, 52, 255 });
-    DrawCircleV(corps, 5, (Color){ 60, 200, 230, 255 });
-    DrawCircleV((Vector2){ corps.x - 1.5f, corps.y - 1.5f }, 2, Fade(WHITE, 0.8f));
+    if (skin == 1) {   /* coque en losange */
+        DrawTriangle((Vector2){ corps.x, corps.y - 9 * k }, (Vector2){ corps.x - 8 * k, corps.y },
+                     (Vector2){ corps.x + 8 * k, corps.y }, coque);
+        DrawTriangle((Vector2){ corps.x - 8 * k, corps.y }, (Vector2){ corps.x, corps.y + 9 * k },
+                     (Vector2){ corps.x + 8 * k, corps.y }, coque);
+        DrawCircleV(corps, 2.5f * k, oeil);
+    } else {
+        DrawCircleV(corps, 7 * k, coque);
+        if (skin == 2) {   /* rayures noires */
+            DrawRectangle((int)(corps.x - 6 * k), (int)(corps.y - 2 * k), (int)(12 * k), (int)(2 * k), oeil);
+            DrawRectangle((int)(corps.x - 5 * k), (int)(corps.y + 2 * k), (int)(10 * k), (int)(2 * k), oeil);
+        } else {
+            DrawCircleV(corps, 5 * k, oeil);
+        }
+        DrawCircleV((Vector2){ corps.x - 1.5f * k, corps.y - 1.5f * k }, 2 * k, Fade(WHITE, 0.8f));
+    }
+    /* petit feu clignotant */
+    if (fmodf(temps, 1.0f) < 0.15f)
+        DrawCircleV((Vector2){ corps.x, corps.y + 8 * k }, 2 * k, (skin == 1) ? C_ROUGE : C_ACCENT);
+}
+
+/* ------------------------------------------------------------------ */
+/* Effets visuels                                                       */
+/* ------------------------------------------------------------------ */
+
+/* Lance nb particules autour de p */
+static void eclater(Vector2 p, int nb, Color couleur, float force)
+{
+    int i, n = 0;
+    for (i = 0; i < NB_PARTICULES && n < nb; i++) {
+        if (particules[i].vie <= 0) {
+            float angle = (rand() % 628) / 100.0f;
+            float v = force * (0.3f + (rand() % 100) / 100.0f);
+            particules[i].pos = p;
+            particules[i].vitesse = (Vector2){ v * cosf(angle), v * sinf(angle) - force * 0.3f };
+            particules[i].vieMax = particules[i].vie = 0.5f + (rand() % 60) / 100.0f;
+            particules[i].taille = 2.0f + rand() % 3;
+            particules[i].couleur = couleur;
+            n++;
+        }
+    }
+}
+
+/* Affiche un texte qui monte et disparait */
+static void texteFlottant(Vector2 p, const char *texte, Color couleur)
+{
+    int i;
+    for (i = 0; i < NB_TEXTES; i++) {
+        if (textes[i].vie <= 0) {
+            textes[i].pos = p;
+            textes[i].vie = 1.2f;
+            snprintf(textes[i].texte, sizeof(textes[i].texte), "%s", texte);
+            textes[i].couleur = couleur;
+            return;
+        }
+    }
+}
+
+/* Repere ce qui a change dans la simulation pour lancer des effets */
+static void detecterEffets(const Simulation *sim)
+{
+    Color confettis[4] = { { 255, 220, 60, 255 }, { 96, 200, 120, 255 },
+                           { 60, 200, 230, 255 }, { 255, 110, 90, 255 } };
+    char texte[24];
+    int i;
+
+    if (sim->robot.charge > ancienneCharge) {
+        Vector2 p = (sim->robot.animFil > 0) ? centreCase(sim->robot.cibleFil) : robotAffiche;
+        eclater(p, 18, (Color){ 120, 255, 140, 255 }, 90);
+        texteFlottant((Vector2){ p.x, p.y - 20 }, "+1", (Color){ 120, 255, 140, 255 });
+    }
+    if (sim->nbCollectes > anciensCollectes) {
+        Vector2 c = centreCase(sim->centre);
+        for (i = 0; i < 4; i++)
+            eclater(c, 12, confettis[i], 160);
+        sprintf(texte, "+%d au centre", sim->nbCollectes - anciensCollectes);
+        texteFlottant((Vector2){ c.x, c.y - 30 }, texte, (Color){ 255, 220, 60, 255 });
+    }
+    if (sim->nbDetectes > anciensDetectes) {
+        eclater(droneAffiche, 10, C_CYAN, 60);
+        texteFlottant((Vector2){ droneAffiche.x, droneAffiche.y - 34 }, "Dechet repere !", C_CYAN);
+    }
+    ancienneCharge = sim->robot.charge;
+    anciensCollectes = sim->nbCollectes;
+    anciensDetectes = sim->nbDetectes;
+}
+
+/* Fait vivre et dessine les particules et les textes */
+static void dessinerEffets(float dt)
+{
+    int i;
+    for (i = 0; i < NB_PARTICULES; i++) {
+        Particule *q = &particules[i];
+        if (q->vie > 0) {
+            q->vie -= dt;
+            q->pos.x += q->vitesse.x * dt;
+            q->pos.y += q->vitesse.y * dt;
+            q->vitesse.y += 220 * dt;           /* gravite */
+            DrawCircleV(q->pos, q->taille, Fade(q->couleur, q->vie / q->vieMax));
+        }
+    }
+    for (i = 0; i < NB_TEXTES; i++) {
+        TexteFlottant *t = &textes[i];
+        if (t->vie > 0) {
+            int l = MeasureText(t->texte, 20);
+            t->vie -= dt;
+            t->pos.y -= 30 * dt;
+            DrawText(t->texte, (int)t->pos.x - l / 2 + 2, (int)t->pos.y + 2, 20, Fade(BLACK, t->vie * 0.5f));
+            DrawText(t->texte, (int)t->pos.x - l / 2, (int)t->pos.y, 20,
+                     Fade(t->couleur, t->vie > 1 ? 1 : t->vie));
+        }
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -506,7 +756,7 @@ static void dessinerPanneau(const Simulation *sim, float temps)
 
     /* benne du robot */
     y += 126;
-    DrawText("BENNE DU ROBOT", x, y, 14, C_TEXTE_DOUX);
+    DrawText("BENNE (plus lourd = plus lent)", x, y, 14, C_TEXTE_DOUX);
     for (i = 0; i < CAPACITE_ROBOT; i++) {
         Rectangle r = { (float)(x + i * 56), (float)(y + 22), 48, 30 };
         DrawRectangleRounded(r, 0.3f, 6, (i < sim->robot.charge) ? C_ACCENT : (Color){ 50, 62, 74, 255 });
@@ -538,7 +788,7 @@ static void dessinerPanneau(const Simulation *sim, float temps)
     DrawText("COMMANDES", x, y, 14, C_TEXTE_DOUX);
     DrawText("Drone : Z Q S D ou fleches", x, y + 22, 16, C_TEXTE);
     DrawText("Robot : I J K L    Fil : F", x, y + 44, 16, C_TEXTE);
-    DrawText("Quitter : X ou Echap", x, y + 66, 16, C_TEXTE);
+    DrawText("Pause : Echap   Plein ecran : F11", x, y + 66, 16, C_TEXTE);
 
     /* legende */
     y += 96;
@@ -552,67 +802,8 @@ static void dessinerPanneau(const Simulation *sim, float temps)
 }
 
 /* ------------------------------------------------------------------ */
-/* Ecrans                                                               */
+/* Scene de jeu                                                         */
 /* ------------------------------------------------------------------ */
-
-/* Bouton du menu ; retourne 1 s'il est clique */
-static int bouton(Rectangle r, const char *titre, const char *detail, Vector2 souris)
-{
-    int survole = CheckCollisionPointRec(souris, r);
-    DrawRectangleRounded((Rectangle){ r.x + 4, r.y + 6, r.width, r.height }, 0.25f, 8, Fade(BLACK, 0.35f));
-    DrawRectangleRounded(r, 0.25f, 8, survole ? (Color){ 70, 160, 95, 255 } : (Color){ 36, 56, 48, 255 });
-    DrawRectangleRoundedLinesEx(r, 0.25f, 8, 2.0f, C_ACCENT);
-    texteCentre(titre, (int)(r.x + r.width / 2), (int)r.y + 22, 30, C_TEXTE);
-    texteCentre(detail, (int)(r.x + r.width / 2), (int)r.y + 62, 16, C_TEXTE_DOUX);
-    return survole && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
-}
-
-int dessinerMenu(void)
-{
-    Vector2 souris = sourisVirtuelle();
-    int choix = MENU_RIEN;
-    int l, c;
-
-    BeginTextureMode(ecran);
-    /* fond : prairie et arbres decoratifs */
-    for (l = 0; l < ECRAN_HAUTEUR / TAILLE_CASE + 1; l++)
-        for (c = 0; c < ECRAN_LARGEUR / TAILLE_CASE + 1; c++)
-            DrawRectangle(c * TAILLE_CASE, l * TAILLE_CASE, TAILLE_CASE, TAILLE_CASE,
-                          varier((Color){ 60, 120, 60, 255 }, hachage(l, c)));
-    for (c = 0; c < 40; c++) {
-        int h = hachage(99, c);
-        float x = (float)(h % ECRAN_LARGEUR), y = (float)((h >> 11) % ECRAN_HAUTEUR);
-        DrawCircleV((Vector2){ x + 5, y + 6 }, 22, Fade(BLACK, 0.25f));
-        DrawCircleV((Vector2){ x, y }, 22, varier((Color){ 34, 100, 46, 255 }, h));
-    }
-    DrawRectangle(0, 0, ECRAN_LARGEUR, ECRAN_HAUTEUR, Fade(BLACK, 0.45f));
-
-
-    texteCentre("EcoBots", ECRAN_LARGEUR / 2, 120, 90, C_TEXTE);
-    texteCentre("Protection d'une reserve naturelle", ECRAN_LARGEUR / 2, 220, 28, C_ACCENT);
-    texteCentre("Le drone repere les dechets, le robot les ramasse et les rapporte au centre.",
-                ECRAN_LARGEUR / 2, 270, 20, C_TEXTE_DOUX);
-
-    if (bouton((Rectangle){ ECRAN_LARGEUR / 2.0f - 320, 340, 300, 100 }, "Carte fixe",
-               "touche 1", souris))
-        choix = MENU_CARTE_FIXE;
-    if (bouton((Rectangle){ ECRAN_LARGEUR / 2.0f + 20, 340, 300, 100 }, "Carte aleatoire",
-               "touche 2", souris))
-        choix = MENU_ALEATOIRE;
-
-    {
-        char objectif[96];
-        sprintf(objectif, "Objectif : collecter %d dechets avant %d tours.",
-                OBJECTIF_COLLECTE, TOURS_MAX);
-        texteCentre(objectif, ECRAN_LARGEUR / 2, 490, 22, C_TEXTE);
-    }
-    texteCentre("Drone : Z Q S D ou fleches     Robot : I J K L     Fil : F     Quitter : Echap",
-                ECRAN_LARGEUR / 2, 530, 20, C_TEXTE_DOUX);
-    EndTextureMode();
-
-    afficherEcranVirtuel();
-    return choix;
-}
 
 /* Dessine la reserve, les engins, la barre du haut et le panneau */
 static void dessinerScene(const Simulation *sim, float dt)
@@ -634,8 +825,6 @@ static void dessinerScene(const Simulation *sim, float dt)
     droneAffiche.y += (cibleDrone.y - droneAffiche.y) * lissage;
     robotAffiche.x += (cibleRobot.x - robotAffiche.x) * lissage;
     robotAffiche.y += (cibleRobot.y - robotAffiche.y) * lissage;
-
-    ClearBackground(C_FOND);
 
     /* barre du haut */
     DrawText("EcoBots", GRILLE_X, 18, 44, C_TEXTE);
@@ -702,8 +891,8 @@ static void dessinerScene(const Simulation *sim, float dt)
         DrawRing(cible, 7, 10, 0, 360, 20, Fade((Color){ 60, 200, 230, 255 }, alpha));
     }
 
-    dessinerRobot(robotAffiche, sim->robot.charge, temps);
-    dessinerDrone(droneAffiche, temps);
+    dessinerRobotSkin(robotAffiche, sim->robot.charge, temps, skinRobot, 1.0f);
+    dessinerDroneSkin(droneAffiche, temps, skinDrone, 1.0f);
 
     /* etiquette au-dessus d'un engin en retour automatique (extension 3) */
     if (sim->robot.retourAuto)
@@ -713,52 +902,257 @@ static void dessinerScene(const Simulation *sim, float dt)
         texteCentre("AUTO", (int)droneAffiche.x, (int)droneAffiche.y - 36, 14,
                     (Color){ 60, 200, 230, 255 });
 
+    detecterEffets(sim);
+    dessinerEffets(dt);
+
     dessinerPanneau(sim, temps);
 }
 
-void dessinerJeu(const Simulation *sim, float dt)
+/* Debut et fin du dessin d'un ecran : marges, puis zone de jeu centree */
+static void debutEcran(void)
 {
+    ajusterEcran();
     BeginTextureMode(ecran);
-    dessinerScene(sim, dt);
+    dessinerFondMarges();
+    BeginMode2D(cameraZone());
+}
+
+static void finEcran(void)
+{
+    EndMode2D();
     EndTextureMode();
     afficherEcranVirtuel();
 }
 
-/* Ecran de fin : la reserve reste visible, avec le bilan par-dessus */
-void dessinerFin(const Simulation *sim, float dt)
+void dessinerJeu(const Simulation *sim, float dt)
 {
-    int x = ECRAN_LARGEUR / 2, y = 190;
+    debutEcran();
+    dessinerScene(sim, dt);
+    finEcran();
+}
+
+/* ------------------------------------------------------------------ */
+/* Menus                                                                */
+/* ------------------------------------------------------------------ */
+
+/* Bouton : survole a la souris ou selectionne au clavier.
+ * Retourne 1 s'il est clique (ou valide avec Entree). */
+static int bouton(Rectangle r, const char *titre, const char *detail, int numero)
+{
+    Vector2 souris = sourisZone();
+    int survole = CheckCollisionPointRec(souris, r);
+    int actif;
+
+    if (survole && (GetMouseDelta().x != 0 || GetMouseDelta().y != 0))
+        choixClavier = numero;               /* la souris prend la main */
+    actif = (choixClavier == numero);
+
+    DrawRectangleRounded((Rectangle){ r.x + 4, r.y + 6, r.width, r.height }, 0.25f, 8, Fade(BLACK, 0.35f));
+    DrawRectangleRounded(r, 0.25f, 8, actif ? (Color){ 70, 160, 95, 255 } : (Color){ 30, 48, 42, 240 });
+    DrawRectangleRoundedLinesEx(r, 0.25f, 8, actif ? 3.0f : 2.0f, actif ? RAYWHITE : C_ACCENT);
+    texteCentre(titre, (int)(r.x + r.width / 2), (int)(r.y + r.height / 2 - (detail[0] ? 18 : 13)), 28, C_TEXTE);
+    if (detail[0])
+        texteCentre(detail, (int)(r.x + r.width / 2), (int)(r.y + r.height / 2 + 10), 16, C_TEXTE_DOUX);
+
+    return (survole && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+           || (actif && (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)));
+}
+
+/* Fleches haut/bas pour changer de bouton au clavier */
+static void naviguer(int nbBoutons)
+{
+    if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_TAB)) choixClavier = (choixClavier + 1) % nbBoutons;
+    if (IsKeyPressed(KEY_UP)) choixClavier = (choixClavier + nbBoutons - 1) % nbBoutons;
+}
+
+/* Fond anime des menus : prairie, arbres et engins qui se promenent */
+static void fondMenu(float temps)
+{
+    int l, c;
+    Vector2 d, r;
+
+    for (l = -3; l < ZONE_HAUTEUR / TAILLE_CASE + 4; l++)
+        for (c = -6; c < ZONE_LARGEUR / TAILLE_CASE + 7; c++)
+            DrawRectangle(c * TAILLE_CASE, l * TAILLE_CASE, TAILLE_CASE, TAILLE_CASE,
+                          varier((Color){ 70, 135, 62, 255 }, hachage(l + 50, c + 50)));
+    for (c = 0; c < 46; c++) {
+        int h = hachage(99, c);
+        float x = (float)(h % (ZONE_LARGEUR + 200)) - 100, y = (float)((h >> 11) % (ZONE_HAUTEUR + 160)) - 80;
+        DrawCircleV((Vector2){ x + 5, y + 6 }, 24, Fade(BLACK, 0.25f));
+        DrawCircleV((Vector2){ x, y }, 24, varier((Color){ 34, 100, 46, 255 }, h));
+        DrawCircleV((Vector2){ x - 6, y - 6 }, 9, Fade(WHITE, 0.08f));
+    }
+    d = (Vector2){ ZONE_LARGEUR / 2.0f + 520 * cosf(temps * 0.35f), ZONE_HAUTEUR / 2.0f + 250 * sinf(temps * 0.7f) };
+    r = (Vector2){ ZONE_LARGEUR / 2.0f + 600 * cosf(temps * 0.2f + 2), ZONE_HAUTEUR - 70.0f };
+    dessinerRobotSkin(r, 2, temps, skinRobot, 2.0f);
+    dessinerDroneSkin(d, temps, skinDrone, 2.0f);
+    DrawRectangle(-400, -400, ZONE_LARGEUR + 800, ZONE_HAUTEUR + 800, Fade(BLACK, 0.45f));
+}
+
+int dessinerMenu(void)
+{
+    float temps = (float)GetTime();
+    int choix = CHOIX_RIEN;
+    float x = ZONE_LARGEUR / 2.0f - 170;
+    char objectif[96];
+
+    naviguer(3);
+    if (IsKeyPressed(KEY_ESCAPE)) choix = CHOIX_QUITTER;
+
+    debutEcran();
+    fondMenu(temps);
+    texteCentre("EcoBots", ZONE_LARGEUR / 2 + 4, 76, 110, Fade(BLACK, 0.5f));
+    texteCentre("EcoBots", ZONE_LARGEUR / 2, 70, 110, C_TEXTE);
+    texteCentre("Protection d'une reserve naturelle", ZONE_LARGEUR / 2, 192, 30, C_ACCENT);
+    sprintf(objectif, "Reperez les dechets avec le drone, ramassez-en %d avec le robot.", OBJECTIF_COLLECTE);
+    texteCentre(objectif, ZONE_LARGEUR / 2, 240, 20, C_TEXTE_DOUX);
+
+    if (bouton((Rectangle){ x, 300, 340, 86 }, "JOUER", "Entree", 0)) choix = CHOIX_JOUER;
+    if (bouton((Rectangle){ x, 404, 340, 86 }, "OPTIONS", "carte, skins, plein ecran", 1)) choix = CHOIX_OPTIONS;
+    if (bouton((Rectangle){ x, 508, 340, 86 }, "QUITTER", "Echap", 2)) choix = CHOIX_QUITTER;
+
+    texteCentre("Fleches haut / bas pour choisir, Entree pour valider      F11 : plein ecran",
+                ZONE_LARGEUR / 2, 640, 18, C_TEXTE_DOUX);
+    finEcran();
+    if (choix != CHOIX_RIEN) choixClavier = 0;
+    return choix;
+}
+
+/* Une ligne d'options : "<  valeur  >" avec la souris ou les fleches */
+static int ligneOption(int y, int numero, const char *titre, const char *valeur, int *val, int nbValeurs)
+{
+    Vector2 souris = sourisZone();
+    Rectangle gauche = { ZONE_LARGEUR / 2.0f + 20, (float)y, 50, 50 };
+    Rectangle droite = { ZONE_LARGEUR / 2.0f + 330, (float)y, 50, 50 };
+    Rectangle ligne = { ZONE_LARGEUR / 2.0f - 400, (float)y - 8, 800, 66 };
+    int actif, change = 0;
+
+    if (CheckCollisionPointRec(souris, ligne) && (GetMouseDelta().x != 0 || GetMouseDelta().y != 0))
+        choixClavier = numero;
+    actif = (choixClavier == numero);
+
+    DrawRectangleRounded(ligne, 0.3f, 8, actif ? (Color){ 40, 70, 56, 240 } : (Color){ 24, 36, 34, 220 });
+    if (actif) DrawRectangleRoundedLinesEx(ligne, 0.3f, 8, 2.0f, C_ACCENT);
+    DrawText(titre, (int)ligne.x + 30, y + 14, 26, C_TEXTE);
+    DrawRectangleRounded(gauche, 0.3f, 6, (Color){ 50, 80, 64, 255 });
+    DrawRectangleRounded(droite, 0.3f, 6, (Color){ 50, 80, 64, 255 });
+    texteCentre("<", (int)(gauche.x + 25), y + 12, 28, C_TEXTE);
+    texteCentre(">", (int)(droite.x + 25), y + 12, 28, C_TEXTE);
+    texteCentre(valeur, ZONE_LARGEUR / 2 + 200, y + 14, 26, C_ACCENT);
+
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(souris, gauche)) change = -1;
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(souris, droite)) change = 1;
+    if (actif && IsKeyPressed(KEY_LEFT)) change = -1;
+    if (actif && IsKeyPressed(KEY_RIGHT)) change = 1;
+    if (change != 0)
+        *val = (*val + change + nbValeurs) % nbValeurs;
+    return change != 0;
+}
+
+int dessinerOptions(Reglages *reglages)
+{
+    float temps = (float)GetTime();
+    int choix = CHOIX_RIEN;
+
+    naviguer(5);
+    if (IsKeyPressed(KEY_ESCAPE)) choix = CHOIX_RETOUR;
+
+    debutEcran();
+    fondMenu(temps);
+    texteCentre("OPTIONS", ZONE_LARGEUR / 2, 50, 64, C_TEXTE);
+
+    ligneOption(150, 0, "Carte", reglages->carteAleatoire ? "Aleatoire" : "Fixe",
+                &reglages->carteAleatoire, 2);
+    if (ligneOption(230, 1, "Skin du drone", nomSkinDrone(reglages->skinDrone), &reglages->skinDrone, NB_SKINS))
+        skinDrone = reglages->skinDrone;
+    if (ligneOption(310, 2, "Skin du robot", nomSkinRobot(reglages->skinRobot), &reglages->skinRobot, NB_SKINS))
+        skinRobot = reglages->skinRobot;
+    if (ligneOption(390, 3, "Plein ecran", reglages->pleinEcran ? "Oui" : "Non", &reglages->pleinEcran, 2))
+        changerPleinEcran(reglages->pleinEcran);
+
+    /* apercu des skins */
+    DrawRectangleRounded((Rectangle){ ZONE_LARGEUR / 2.0f - 400, 470, 800, 120 }, 0.2f, 8, (Color){ 24, 36, 34, 220 });
+    dessinerDroneSkin((Vector2){ ZONE_LARGEUR / 2.0f - 150, 535 }, temps, reglages->skinDrone, 3.0f);
+    dessinerRobotSkin((Vector2){ ZONE_LARGEUR / 2.0f + 150, 530 }, 2, temps, reglages->skinRobot, 3.0f);
+
+    if (bouton((Rectangle){ ZONE_LARGEUR / 2.0f - 170, 620, 340, 70 }, "RETOUR", "", 4))
+        choix = CHOIX_RETOUR;
+    finEcran();
+    if (choix != CHOIX_RIEN) choixClavier = 0;
+    return choix;
+}
+
+/* Fenetre centrale (pause, fin) par-dessus la reserve */
+static void cadreCentral(float hauteur)
+{
+    DrawRectangle(-400, -400, ZONE_LARGEUR + 800, ZONE_HAUTEUR + 800, Fade(BLACK, 0.6f));
+    DrawRectangleRounded((Rectangle){ ZONE_LARGEUR / 2.0f - 320, (ZONE_HAUTEUR - hauteur) / 2, 640, hauteur },
+                         0.08f, 8, C_PANNEAU);
+}
+
+int dessinerPause(const Simulation *sim, float dt)
+{
+    int choix = CHOIX_RIEN;
+    float x = ZONE_LARGEUR / 2.0f - 170, y = ZONE_HAUTEUR / 2.0f - 170;
+
+    naviguer(4);
+    if (IsKeyPressed(KEY_ESCAPE)) choix = CHOIX_REPRENDRE;
+
+    (void)dt;                    /* en pause, rien ne bouge */
+    debutEcran();
+    dessinerScene(sim, 0.0f);
+    cadreCentral(460);
+    texteCentre("PAUSE", ZONE_LARGEUR / 2, (int)y - 20, 50, C_TEXTE);
+    if (bouton((Rectangle){ x, y + 50, 340, 64 }, "Reprendre", "", 0)) choix = CHOIX_REPRENDRE;
+    if (bouton((Rectangle){ x, y + 130, 340, 64 }, "Rejouer", "", 1)) choix = CHOIX_REJOUER;
+    if (bouton((Rectangle){ x, y + 210, 340, 64 }, "Menu principal", "", 2)) choix = CHOIX_MENU;
+    if (bouton((Rectangle){ x, y + 290, 340, 64 }, "Quitter", "", 3)) choix = CHOIX_QUITTER;
+    finEcran();
+    if (choix != CHOIX_RIEN) choixClavier = 0;
+    return choix;
+}
+
+/* Ecran de fin : bilan et boutons Rejouer / Menu / Quitter */
+int dessinerFin(const Simulation *sim, float dt)
+{
+    int x = ZONE_LARGEUR / 2, y = 150;
+    int choix = CHOIX_RIEN;
     char texte[96];
     const char *titre;
     Color couleur = C_TEXTE;
 
     switch (sim->raisonFin) {
         case FIN_OBJECTIF: titre = "Mission accomplie !"; couleur = C_ACCENT; break;
-        case FIN_TOURS:    titre = "Temps ecoule";        couleur = (Color){ 240, 170, 50, 255 }; break;
-        case FIN_PANNE:    titre = "Robot en panne";      couleur = (Color){ 235, 70, 60, 255 }; break;
-        default:           titre = "Simulation arretee";  break;
+        case FIN_TOURS:    titre = "Temps ecoule";        couleur = C_ORANGE; break;
+        case FIN_PANNE:    titre = "Robot en panne";      couleur = C_ROUGE;  break;
+        default:           titre = "Partie terminee";     break;
     }
 
-    BeginTextureMode(ecran);
+    naviguer(3);
+    debutEcran();
     dessinerScene(sim, dt);
-    DrawRectangle(0, 0, ECRAN_LARGEUR, ECRAN_HAUTEUR, Fade(BLACK, 0.6f));
-    DrawRectangleRounded((Rectangle){ x - 300.0f, y - 50.0f, 600, 440 }, 0.08f, 8, C_PANNEAU);
-    texteCentre(titre, x, y - 20, 44, couleur);
+    if (sim->raisonFin == FIN_OBJECTIF && rand() % 4 == 0) {   /* feu d'artifice */
+        Color c = { (unsigned char)(120 + rand() % 136), (unsigned char)(120 + rand() % 136),
+                    (unsigned char)(120 + rand() % 136), 255 };
+        eclater((Vector2){ (float)(100 + rand() % (ZONE_LARGEUR - 200)), (float)(80 + rand() % 300) }, 25, c, 200);
+    }
+    cadreCentral(560);
+    dessinerEffets(0.0f);        /* deja animes par dessinerScene */
+    texteCentre(titre, x, y - 20, 50, couleur);
 
     sprintf(texte, "Dechets collectes : %d / %d", sim->nbCollectes, OBJECTIF_COLLECTE);
-    texteCentre(texte, x, y + 60, 24, C_TEXTE);
-    sprintf(texte, "Dechets detectes : %d", sim->nbDetectes);
-    texteCentre(texte, x, y + 100, 22, C_TEXTE_DOUX);
-    sprintf(texte, "Dechets restants : %d (dont %d dans le robot)",
-            sim->nbPresents, sim->robot.charge);
-    texteCentre(texte, x, y + 134, 22, C_TEXTE_DOUX);
-    sprintf(texte, "Tours joues : %d", sim->nbTours);
-    texteCentre(texte, x, y + 168, 22, C_TEXTE_DOUX);
-    sprintf(texte, "Deplacements : drone %d, robot %d",
-            sim->drone.nbDeplacements, sim->robot.nbDeplacements);
-    texteCentre(texte, x, y + 202, 22, C_TEXTE_DOUX);
+    texteCentre(texte, x, y + 50, 26, C_TEXTE);
+    sprintf(texte, "Dechets detectes : %d      Tours : %d", sim->nbDetectes, sim->nbTours);
+    texteCentre(texte, x, y + 90, 20, C_TEXTE_DOUX);
+    sprintf(texte, "Restants : %d (dont %d dans le robot)", sim->nbPresents, sim->robot.charge);
+    texteCentre(texte, x, y + 118, 20, C_TEXTE_DOUX);
+    sprintf(texte, "Deplacements : drone %d, robot %d", sim->drone.nbDeplacements, sim->robot.nbDeplacements);
+    texteCentre(texte, x, y + 146, 20, C_TEXTE_DOUX);
 
-    texteCentre("Appuyez sur Entree ou Echap pour quitter", x, y + 300, 20, C_ACCENT);
-    EndTextureMode();
-    afficherEcranVirtuel();
+    if (bouton((Rectangle){ x - 170.0f, y + 200.0f, 340, 64 }, "Rejouer", "", 0)) choix = CHOIX_REJOUER;
+    if (bouton((Rectangle){ x - 170.0f, y + 280.0f, 340, 64 }, "Menu principal", "", 1)) choix = CHOIX_MENU;
+    if (bouton((Rectangle){ x - 170.0f, y + 360.0f, 340, 64 }, "Quitter", "", 2)) choix = CHOIX_QUITTER;
+    finEcran();
+    if (choix != CHOIX_RIEN) choixClavier = 0;
+    return choix;
 }

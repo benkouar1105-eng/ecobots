@@ -251,6 +251,15 @@ void afficherBilan(const Simulation *sim)
     fflush(stdout);
 }
 
+/* Propose de rejouer apres le bilan. */
+void afficherRejouer(void)
+{
+    changerCouleur(COULEUR_JAUNE);
+    printf("\n  R : rejouer    autre touche : quitter\n");
+    couleurParDefaut();
+    fflush(stdout);
+}
+
 /* Pause entre deux tours. */
 void attendre(int ms)
 {
