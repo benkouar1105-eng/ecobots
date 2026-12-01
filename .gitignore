@@ -57,3 +57,5 @@ dkms.conf
 # EcoBots
 ecobots
 tests_simulation
+ecobots.exe
+tests_simulation.exe
