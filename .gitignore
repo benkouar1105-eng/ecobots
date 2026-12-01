@@ -53,3 +53,9 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# EcoBots
+ecobots
+tests_simulation
+ecobots.exe
+tests_simulation.exe
