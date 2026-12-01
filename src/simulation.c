@@ -1,0 +1,434 @@
+/*
+ * simulation.c
+ * Module simulation : regles et traitement des donnees de la simulation.
+ * Aucun printf, aucune lecture clavier ici : l'IHM (affichage.c, main.c)
+ * peut etre changee sans modifier ce fichier.
+ */
+#include <stdlib.h>
+#include "simulation.h"
+
+/* Carte fixe de la simulation de base.
+ * '#' = obstacle, 'C' = centre de collecte, 'S' = station de recharge,
+ * '.' = case libre. Chaque ligne contient exactement LARGEUR caracteres. */
+static const char CARTE_FIXE[HAUTEUR][LARGEUR + 1] = {
+    "........................................",
+    "..####.............~~~..........###.....",
+    "..#####...........#####.........####....",
+    "...###............######.........##.....",
+    "...................####.................",
+    "........S...............................",
+    "...............................#####....",
+    "....##.......................#######....",
+    "...####......................######.....",
+    "...####.........C.............###.......",
+    "....##..................................",
+    "........................................",
+    "..............###.................S.....",
+    "....#.......######......................",
+    "...###.......#####..............##......",
+    "..#####.......##...............####.....",
+    "...###.........................#####....",
+    "..........................#.....###.....",
+    ".........................###............",
+    "........................................"
+};
+
+/* ------------------------------------------------------------------ */
+/* Initialisation                                                       */
+/* ------------------------------------------------------------------ */
+
+/* Remplit la grille a partir d'une carte texte et memorise le centre. */
+void chargerCarte(Simulation *sim, const char carte[HAUTEUR][LARGEUR + 1])
+{
+    int l, c;
+    for (l = 0; l < HAUTEUR; l++) {
+        for (c = 0; c < LARGEUR; c++) {
+            sim->connu[l][c] = 0;
+            switch (carte[l][c]) {
+                case '#':
+                case '~':                 /* plan d'eau : infranchissable */
+                    sim->grille[l][c] = OBSTACLE;
+                    break;
+                case 'C':
+                    sim->grille[l][c] = CENTRE;
+                    sim->centre.ligne = l;
+                    sim->centre.colonne = c;
+                    break;
+                case 'S':
+                    sim->grille[l][c] = STATION;
+                    break;
+                default:
+                    sim->grille[l][c] = LIBRE;
+                    break;
+            }
+        }
+    }
+}
+
+/* Charge la carte (fixe ou aleatoire), place drone et robot sur le centre
+ * et remet tous les compteurs a 0. */
+void initialiserSimulation(Simulation *sim, int carteAleatoire)
+{
+    if (carteAleatoire) {
+        genererReserve(sim);
+    } else {
+        chargerCarte(sim, CARTE_FIXE);
+    }
+
+    sim->drone.pos = sim->centre;
+    sim->drone.nbDeplacements = 0;
+    sim->drone.batterie = BATTERIE_MAX;
+
+    sim->robot.pos = sim->centre;
+    sim->robot.charge = 0;
+    sim->robot.nbDeplacements = 0;
+    sim->robot.batterie = BATTERIE_MAX;
+
+    sim->nbPresents = 0;
+    sim->nbDetectes = 0;
+    sim->nbCollectes = 0;
+    sim->nbTours = 0;
+    sim->enCours = 1;
+    sim->raisonFin = FIN_AUCUNE;
+    sim->evenement = EVT_AUCUN;
+}
+
+/* ------------------------------------------------------------------ */
+/* Extension 1 : generation "aleatoire" de la reserve                   */
+/* ------------------------------------------------------------------ */
+
+/* Tire une case libre au hasard. Retourne 1 si trouvee, 0 sinon. */
+static int tirerCaseLibre(const Simulation *sim, Position *p)
+{
+    int essai;
+    for (essai = 0; essai < HAUTEUR * LARGEUR; essai++) {
+        int l = rand() % HAUTEUR;
+        int c = rand() % LARGEUR;
+        if (sim->grille[l][c] == LIBRE) {
+            p->ligne = l;
+            p->colonne = c;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Marque dans atteint[][] toutes les cases non-obstacles accessibles
+ * depuis depart (parcours de proche en proche avec une file).
+ * Retourne le nombre de cases atteintes. */
+static int propagerDepuis(const Simulation *sim, Position depart,
+                          int atteint[HAUTEUR][LARGEUR])
+{
+    static Position file[HAUTEUR * LARGEUR];
+    int debut = 0, fin = 0, nb = 0;
+    int l, c, k;
+    int dl[4] = { -1, 1, 0, 0 };
+    int dc[4] = { 0, 0, -1, 1 };
+
+    for (l = 0; l < HAUTEUR; l++)
+        for (c = 0; c < LARGEUR; c++)
+            atteint[l][c] = 0;
+
+    atteint[depart.ligne][depart.colonne] = 1;
+    file[fin++] = depart;
+    nb = 1;
+
+    while (debut < fin) {
+        Position p = file[debut++];
+        for (k = 0; k < 4; k++) {
+            int nl = p.ligne + dl[k];
+            int nc = p.colonne + dc[k];
+            if (estDansGrille(nl, nc) && !atteint[nl][nc]
+                && sim->grille[nl][nc] != OBSTACLE) {
+                atteint[nl][nc] = 1;
+                file[fin].ligne = nl;
+                file[fin].colonne = nc;
+                fin++;
+                nb++;
+            }
+        }
+    }
+    return nb;
+}
+
+/* Cree une nouvelle reserve : zones d'obstacles, centre, stations.
+ * Recommence tant que trop de cases libres sont inaccessibles. */
+void genererReserve(Simulation *sim)
+{
+    int atteint[HAUTEUR][LARGEUR];
+    int l, c, g, s;
+    int nbObstaclesMax = HAUTEUR * LARGEUR * TAUX_OBSTACLES / 100;
+    int tailleZone = nbObstaclesMax / NB_GRAINES;
+    int valide = 0;
+
+    while (!valide) {
+        int nbObstacles = 0;
+        int nbLibres, nbAtteintes;
+
+        /* 1. toutes les cases a LIBRE */
+        for (l = 0; l < HAUTEUR; l++)
+            for (c = 0; c < LARGEUR; c++) {
+                sim->grille[l][c] = LIBRE;
+                sim->connu[l][c] = 0;
+            }
+
+        /* 2. graines + agrandissement par marche aleatoire */
+        for (g = 0; g < NB_GRAINES && nbObstacles < nbObstaclesMax; g++) {
+            int pl = rand() % HAUTEUR;
+            int pc = rand() % LARGEUR;
+            int pas;
+            for (pas = 0; pas < tailleZone * 2
+                          && nbObstacles < nbObstaclesMax; pas++) {
+                if (sim->grille[pl][pc] == LIBRE) {
+                    sim->grille[pl][pc] = OBSTACLE;
+                    nbObstacles++;
+                }
+                /* case voisine tiree au hasard, en restant dans la grille */
+                {
+                    int nl = pl + rand() % 3 - 1;
+                    int nc = pc + rand() % 3 - 1;
+                    if (estDansGrille(nl, nc)) {
+                        pl = nl;
+                        pc = nc;
+                    }
+                }
+            }
+        }
+
+        /* 4. centre de collecte sur une case libre */
+        if (!tirerCaseLibre(sim, &sim->centre))
+            continue;
+        sim->grille[sim->centre.ligne][sim->centre.colonne] = CENTRE;
+
+        /* 5. verification : le centre n'est pas enferme */
+        nbLibres = HAUTEUR * LARGEUR - nbObstacles;
+        nbAtteintes = propagerDepuis(sim, sim->centre, atteint);
+        if (nbAtteintes * 100 < nbLibres * TAUX_ACCESSIBLE)
+            continue;            /* trop de cases inaccessibles : on refait */
+
+        /* les petites enclaves restantes deviennent des obstacles */
+        for (l = 0; l < HAUTEUR; l++)
+            for (c = 0; c < LARGEUR; c++)
+                if (!atteint[l][c])
+                    sim->grille[l][c] = OBSTACLE;
+
+        /* stations de recharge (extension 2) */
+        for (s = 0; s < NB_STATIONS; s++) {
+            Position p;
+            if (tirerCaseLibre(sim, &p))
+                sim->grille[p.ligne][p.colonne] = STATION;
+        }
+        valide = 1;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Deplacements                                                         */
+/* ------------------------------------------------------------------ */
+
+/* Retourne 1 si (l, c) est une case de la grille. */
+int estDansGrille(int l, int c)
+{
+    return l >= 0 && l < HAUTEUR && c >= 0 && c < LARGEUR;
+}
+
+/* Deplace pos d'une case (dl, dc valent -1, 0 ou 1) si c'est possible.
+ * Retourne 1 si le deplacement a eu lieu, 0 s'il est refuse
+ * (sortie de grille ou obstacle). */
+int deplacer(const Simulation *sim, Position *pos, int dl, int dc)
+{
+    int nl = pos->ligne + dl;
+    int nc = pos->colonne + dc;
+
+    if (!estDansGrille(nl, nc))
+        return 0;
+    if (sim->grille[nl][nc] == OBSTACLE)
+        return 0;
+
+    pos->ligne = nl;
+    pos->colonne = nc;
+    return 1;
+}
+
+/* Deplace le drone si sa batterie le permet. */
+void deplacerDrone(Simulation *sim, int dl, int dc)
+{
+    if (sim->drone.batterie < COUT_DRONE) {
+        sim->evenement = EVT_BATTERIE_VIDE;
+        return;
+    }
+    if (deplacer(sim, &sim->drone.pos, dl, dc)) {
+        sim->drone.nbDeplacements++;
+        consommerBatterie(&sim->drone.batterie, COUT_DRONE);
+        sim->evenement = EVT_AUCUN;
+    } else {
+        sim->evenement = EVT_BLOQUE;
+    }
+}
+
+/* Deplace le robot si sa batterie le permet, puis ramasse ou depose. */
+void deplacerRobot(Simulation *sim, int dl, int dc)
+{
+    int cout = (sim->robot.charge > 0) ? COUT_ROBOT_CHARGE : COUT_ROBOT_VIDE;
+
+    if (sim->robot.batterie < cout) {
+        sim->evenement = EVT_BATTERIE_VIDE;
+        return;
+    }
+    if (deplacer(sim, &sim->robot.pos, dl, dc)) {
+        sim->robot.nbDeplacements++;
+        consommerBatterie(&sim->robot.batterie, cout);
+        sim->evenement = EVT_AUCUN;
+        gererRobot(sim);
+    } else {
+        sim->evenement = EVT_BLOQUE;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Regles de la simulation                                              */
+/* ------------------------------------------------------------------ */
+
+/* Marque comme connus les dechets sur la case du drone et ses 8 voisines. */
+void detecterDechets(Simulation *sim)
+{
+    int i, j;
+    for (i = -1; i <= 1; i++) {
+        for (j = -1; j <= 1; j++) {
+            int l = sim->drone.pos.ligne + i;
+            int c = sim->drone.pos.colonne + j;
+            if (estDansGrille(l, c)
+                && sim->grille[l][c] == DECHET && sim->connu[l][c] == 0) {
+                sim->connu[l][c] = 1;
+                sim->nbDetectes++;
+            }
+        }
+    }
+}
+
+/* Pose un dechet (non detecte) en (l, c) si la case est libre et sans robot.
+ * Retourne 1 si le dechet a ete pose. */
+int placerDechet(Simulation *sim, int l, int c)
+{
+    if (!estDansGrille(l, c) || sim->grille[l][c] != LIBRE)
+        return 0;
+    if (l == sim->robot.pos.ligne && c == sim->robot.pos.colonne)
+        return 0;
+
+    sim->grille[l][c] = DECHET;
+    sim->connu[l][c] = 0;
+    sim->nbPresents++;
+    return 1;
+}
+
+/* Avec une probabilite de PROBA_APPARITION %, fait apparaitre un dechet
+ * sur une case libre tiree au hasard (NB_ESSAIS_MAX essais au plus). */
+void faireApparaitreDechet(Simulation *sim)
+{
+    int essai;
+
+    if (rand() % 100 >= PROBA_APPARITION)
+        return;
+
+    for (essai = 0; essai < NB_ESSAIS_MAX; essai++) {
+        if (placerDechet(sim, rand() % HAUTEUR, rand() % LARGEUR))
+            return;
+    }
+}
+
+/* Appele apres chaque deplacement du robot :
+ * ramassage d'un dechet detecte, ou depot du chargement au centre. */
+void gererRobot(Simulation *sim)
+{
+    int l = sim->robot.pos.ligne;
+    int c = sim->robot.pos.colonne;
+
+    if (sim->grille[l][c] == DECHET && sim->connu[l][c] == 1) {
+        if (sim->robot.charge < CAPACITE_ROBOT) {
+            sim->grille[l][c] = LIBRE;
+            sim->connu[l][c] = 0;
+            sim->robot.charge++;
+            sim->nbPresents--;
+            sim->evenement = EVT_RAMASSAGE;
+        } else {
+            sim->evenement = EVT_ROBOT_PLEIN;
+        }
+    } else if (sim->grille[l][c] == CENTRE && sim->robot.charge > 0) {
+        sim->nbCollectes += sim->robot.charge;
+        sim->robot.charge = 0;
+        sim->evenement = EVT_DEPOT;
+    }
+}
+
+/* Arrete la simulation si l'objectif, TOURS_MAX ou une panne est atteint. */
+void verifierFin(Simulation *sim)
+{
+    if (!sim->enCours)
+        return;
+
+    if (sim->nbCollectes >= OBJECTIF_COLLECTE) {
+        sim->enCours = 0;
+        sim->raisonFin = FIN_OBJECTIF;
+    } else if (sim->nbTours >= TOURS_MAX) {
+        sim->enCours = 0;
+        sim->raisonFin = FIN_TOURS;
+    } else if (sim->robot.batterie < COUT_ROBOT_VIDE
+               && !estStation(sim, sim->robot.pos)) {
+        sim->enCours = 0;
+        sim->raisonFin = FIN_PANNE;
+    }
+}
+
+/* Arret demande par l'utilisateur. */
+void arreterSimulation(Simulation *sim)
+{
+    sim->enCours = 0;
+    sim->raisonFin = FIN_UTILISATEUR;
+}
+
+/* Nombre de dechets detectes mais pas encore ramasses. */
+int compterDechetsARamasser(const Simulation *sim)
+{
+    int l, c, nb = 0;
+    for (l = 0; l < HAUTEUR; l++)
+        for (c = 0; c < LARGEUR; c++)
+            if (sim->grille[l][c] == DECHET && sim->connu[l][c])
+                nb++;
+    return nb;
+}
+
+/* ------------------------------------------------------------------ */
+/* Extension 2 : batterie et stations de recharge                       */
+/* ------------------------------------------------------------------ */
+
+/* Retire cout points a la batterie. Retourne 0 si la batterie est
+ * insuffisante (rien n'est retire), 1 sinon. */
+int consommerBatterie(int *batterie, int cout)
+{
+    if (*batterie < cout)
+        return 0;
+    *batterie -= cout;
+    return 1;
+}
+
+/* Retourne 1 si pos est une station de recharge (le centre en est une). */
+int estStation(const Simulation *sim, Position pos)
+{
+    TypeCase t = sim->grille[pos.ligne][pos.colonne];
+    return t == STATION || t == CENTRE;
+}
+
+/* Recharge de RECHARGE points chaque engin pose sur une station. */
+void rechargerEngins(Simulation *sim)
+{
+    if (estStation(sim, sim->drone.pos)) {
+        sim->drone.batterie += RECHARGE;
+        if (sim->drone.batterie > BATTERIE_MAX)
+            sim->drone.batterie = BATTERIE_MAX;
+    }
+    if (estStation(sim, sim->robot.pos)) {
+        sim->robot.batterie += RECHARGE;
+        if (sim->robot.batterie > BATTERIE_MAX)
+            sim->robot.batterie = BATTERIE_MAX;
+    }
+}
